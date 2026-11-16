@@ -3,6 +3,10 @@ name: Server usage (Cloudflare)
 # Статистика нагрузки сервера: Actions -> "Server usage (Cloudflare)" -> Run workflow.
 on:
   workflow_dispatch:
+    inputs:
+      days:
+        description: "Днів (по днях — для лімітів на добу)"
+        default: "1"
 
 jobs:
   usage:
@@ -10,6 +14,7 @@ jobs:
     timeout-minutes: 5
     env:
       CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      DAYS: ${{ inputs.days }}
     steps:
       - uses: actions/checkout@v5
 
@@ -88,6 +93,31 @@ jobs:
               lines.append("health: " + json.dumps(h.get("sources", h), ensure_ascii=False)[:1500])
           except Exception as ex:
               lines.append(f"health: {ex}")
+          # по днях (UTC): запити Worker, запити й записи DO — ліміти Cloudflare рахуються на добу
+          days = int(os.environ.get("DAYS") or "1")
+          if days > 1:
+              d0 = (now - dt.timedelta(days=days)).date().isoformat()
+              d1 = now.date().isoformat()
+              qd = """query($acc: String!, $d0: Date!, $d1: Date!) { viewer { accounts(filter: {accountTag: $acc}) {
+                w: workersInvocationsAdaptive(limit: 60, filter: {date_geq: $d0, date_leq: $d1, scriptName: "trevoga"}, orderBy: [date_ASC]) { dimensions { date } sum { requests errors } }
+                d: durableObjectsInvocationsAdaptiveGroups(limit: 60, filter: {date_geq: $d0, date_leq: $d1}, orderBy: [date_ASC]) { dimensions { date } sum { requests } }
+                p: durableObjectsPeriodicGroups(limit: 60, filter: {date_geq: $d0, date_leq: $d1}, orderBy: [date_ASC]) { dimensions { date } sum { activeTime rowsRead rowsWritten } }
+              } } }"""
+              bd = json.dumps({"query": qd, "variables": {"acc": acc, "d0": d0, "d1": d1}}).encode()
+              try:
+                  rd = json.load(urllib.request.urlopen(urllib.request.Request("https://api.cloudflare.com/client/v4/graphql", data=bd, headers={
+                      "Authorization": "Bearer " + os.environ["CLOUDFLARE_API_TOKEN"], "Content-Type": "application/json"}), timeout=30))
+                  if rd.get("errors"): lines.append("по днях: помилка " + rd["errors"][0].get("message", "")[:300])
+                  else:
+                      a2 = rd["data"]["viewer"]["accounts"][0]
+                      byd = {}
+                      for r in a2["w"]: byd.setdefault(r["dimensions"]["date"], {})["w"] = r["sum"]["requests"]; byd[r["dimensions"]["date"]]["err"] = r["sum"]["errors"]
+                      for r in a2["d"]: byd.setdefault(r["dimensions"]["date"], {})["do"] = r["sum"]["requests"]
+                      for r in a2["p"]: byd.setdefault(r["dimensions"]["date"], {}).update(act=round(r["sum"]["activeTime"] / 1e6), rr=r["sum"]["rowsRead"], rw=r["sum"]["rowsWritten"])
+                      lines.append("По днях (UTC) — worker / помилки / DO запити / DO активних с / рядків прочитано / записано: " + " ¦ ".join(
+                          f"{d}: {v.get('w', 0)} / {v.get('err', 0)} / {v.get('do', 0)} / {v.get('act', 0)} / {v.get('rr', 0)} / {v.get('rw', 0)}" for d, v in sorted(byd.items())))
+              except Exception as ex:
+                  lines.append(f"по днях: {ex}")
           for ln in lines:
               print("::notice title=usage::" + ln)
           with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as f:
