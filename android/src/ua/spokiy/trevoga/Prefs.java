@@ -32,8 +32,13 @@ final class Prefs {
 
     /** Діюче місце: визначене автоматично (якщо ввімкнено й уже визначено) або обране вручну. */
     static boolean autoActive(Context c) {
-        SharedPreferences p = get(c);
-        return p.getBoolean(AUTO_PLACE, false) && p.getString(AUTO_REGION, null) != null;
+        return autoOn(c) && get(c).getString(AUTO_REGION, null) != null;
+    }
+
+    /** Автовизначення ввімкнене. У версії з Google Play його немає (і перемикача теж) — навіть якщо лишилось
+     *  ввімкненим від версії з сайту, діє місце, обране вручну, і його можна змінити. */
+    static boolean autoOn(Context c) {
+        return !Flavor.PLAY && get(c).getBoolean(AUTO_PLACE, false);
     }
 
     static String region(Context c) {

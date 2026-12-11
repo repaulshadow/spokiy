@@ -803,7 +803,7 @@ public class MainActivity extends Activity implements SharedPreferences.OnShared
 
     private void updateAutoUi() {
         if (autoSwitch == null) return;
-        boolean auto = prefs.getBoolean(Prefs.AUTO_PLACE, false);
+        boolean auto = Prefs.autoOn(this);
         if (autoSwitch.isChecked() != auto) autoSwitch.setChecked(auto);
         boolean active = Prefs.autoActive(this);
         regionSpinner.setEnabled(!auto);
