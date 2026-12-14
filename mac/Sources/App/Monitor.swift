@@ -294,24 +294,43 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
         }
     }
 
-    func post(_ title: String, _ body: String) {
+    static let clearTtl: TimeInterval = 3600   // сповіщення про відбій за годину вже неактуальне — прибираємо
+    private var seq = 0
+
+    /** clear — відбій: зникне з Центру сповіщень через годину (якщо його ще не замінило нове). */
+    func post(_ title: String, _ body: String, clear: Bool = false) {
         guard Bundle.main.bundleIdentifier != nil else { return }
-        if !available { legacy(title, body); return }
+        if !available { legacy(title, body, clear); return }
         let c = UNMutableNotificationContent()
         c.title = title
         c.body = body
-        if #available(macOS 12.0, *) { c.interruptionLevel = .timeSensitive }
-        UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: "alert", content: c, trigger: nil))
+        if #available(macOS 12.0, *) { c.interruptionLevel = clear ? .active : .timeSensitive }
+        let center = UNUserNotificationCenter.current()
+        center.removeDeliveredNotifications(withIdentifiers: ["alert", "clear"])   // показуємо лише актуальне
+        let id = clear ? "clear" : "alert"
+        center.add(UNNotificationRequest(identifier: id, content: c, trigger: nil))
+        seq += 1
+        let mine = seq
+        if clear {
+            DispatchQueue.main.asyncAfter(deadline: .now() + Notifier.clearTtl) { [weak self] in
+                if self?.seq == mine { center.removeDeliveredNotifications(withIdentifiers: ["clear"]) }
+            }
+        }
     }
 
     /** Запасний шлях, якщо система не дозволила сучасні сповіщення (програма без підпису розробника Apple). */
     @available(macOS, deprecated: 11.0)
-    private func legacy(_ title: String, _ body: String) {
+    private func legacy(_ title: String, _ body: String, _ clear: Bool) {
         let n = NSUserNotification()
         n.title = title
         n.informativeText = body
         n.identifier = "alert-\(nowMs())"
-        NSUserNotificationCenter.default.deliver(n)
+        let center = NSUserNotificationCenter.default
+        center.removeAllDeliveredNotifications()
+        center.deliver(n)
+        if clear {
+            DispatchQueue.main.asyncAfter(deadline: .now() + Notifier.clearTtl) { center.removeDeliveredNotification(n) }
+        }
     }
 
     func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent n: UNNotification,
@@ -485,7 +504,7 @@ final class Monitor: ObservableObject {
             Notifier.shared.post("Нова загроза", "\(pl): " + AlertSource.titles(act.added))
         case .clear:
             if !quiet { Sounds.shared.clear() }
-            Notifier.shared.post("Відбій тривоги", pl)
+            Notifier.shared.post("Відбій тривоги", pl, clear: true)
         case .none: break
         }
         if act.kind != .clear && act.kind != .newThreats && settings.showOnAlert { AppDelegate.shared?.showWindow() }

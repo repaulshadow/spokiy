@@ -224,7 +224,7 @@ struct SettingsView: View {
                         }
                         Button("Тест відбою") {
                             if !s.quiet { Sounds.shared.clear() }
-                            Notifier.shared.post("Відбій тривоги (тест)", s.place)
+                            Notifier.shared.post("Відбій тривоги (тест)", s.place, clear: true)
                         }
                         Button("Тиша") { Sounds.shared.stop() }
                     }

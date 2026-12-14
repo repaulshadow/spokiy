@@ -63,6 +63,10 @@ public class MainActivity extends Activity implements SharedPreferences.OnShared
     private ScrollView scroll;
     private LinearLayout statusCard;
     private TextView title, place, detail, footer, soundInfo;
+    private GradientDrawable statusBg;
+    private float statusRadius = -1;
+    private Expressive.ShapeBadge badge;
+    private ImageView badgeIcon;
     private FlowLayout chips;
     private Spinner raionSpinner, regionSpinner;
     private Switch autoSwitch;
@@ -107,7 +111,8 @@ public class MainActivity extends Activity implements SharedPreferences.OnShared
             public void onClick(View v) { showSettings(false); }
         });
         head.addView(back, new LinearLayout.LayoutParams(dp(48), dp(48)));
-        TextView st = text("Налаштування", 22, TEXT, false);
+        TextView st = text("Налаштування", 24, TEXT, false);
+        Expressive.emphasize(st, 600);
         st.setPadding(dp(8), 0, 0, 0);
         head.addView(st);
         settings.addView(head);
@@ -115,7 +120,8 @@ public class MainActivity extends Activity implements SharedPreferences.OnShared
         LinearLayout top = row();
         top.setGravity(Gravity.CENTER_VERTICAL);
         top.setMinimumHeight(dp(64));
-        TextView appTitle = text("Тривога", 22, TEXT, false);
+        TextView appTitle = text("Тривога", 26, TEXT, false);
+        Expressive.emphasize(appTitle, 600);
         appTitle.setPadding(dp(4), 0, 0, 0);
         top.addView(appTitle, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         top.addView(segmented(new String[]{"Простий", "Карта"}, prefs.getBoolean(Prefs.MAP_VIEW, false) ? 1 : 0));
@@ -127,6 +133,7 @@ public class MainActivity extends Activity implements SharedPreferences.OnShared
         statusCard.setPadding(dp(24), dp(24), dp(24), dp(24));
         statusCard.setMinimumHeight(dp(200));
         title = text("", 30, Color.WHITE, true);
+        Expressive.emphasize(title, 800);
         place = text("", 16, 0xE6FFFFFF, false);
         place.setPadding(0, dp(6), 0, 0);
         detail = text("", 14, 0xD9FFFFFF, false);
@@ -140,7 +147,23 @@ public class MainActivity extends Activity implements SharedPreferences.OnShared
         tnum(detail);
         chips = new FlowLayout(this, dp(8));
         chips.setPadding(0, dp(16), 0, 0);
-        statusCard.addView(title);
+        LinearLayout titleRow = row();
+        titleRow.addView(title, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        // значок-форма: «печиво» — спокійно, «спалах» (обертається) — тривога
+        FrameLayout bf = new FrameLayout(this);
+        View shape = new View(this);
+        badge = new Expressive.ShapeBadge(shape, 0x33FFFFFF);
+        shape.setBackground(badge);
+        bf.addView(shape, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        badgeIcon = new ImageView(this);
+        badgeIcon.setImageTintList(ColorStateList.valueOf(Color.WHITE));
+        badgeIcon.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        bf.addView(badgeIcon, new FrameLayout.LayoutParams(dp(28), dp(28), Gravity.CENTER));
+        bf.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
+        LinearLayout.LayoutParams bl0 = new LinearLayout.LayoutParams(dp(56), dp(56));
+        bl0.leftMargin = dp(12);
+        titleRow.addView(bf, bl0);
+        statusCard.addView(titleRow);
         statusCard.addView(place);
         statusCard.addView(detail);
         statusCard.addView(chips);
@@ -149,7 +172,8 @@ public class MainActivity extends Activity implements SharedPreferences.OnShared
         home.addView(mapCard, matchWrap(dp(12)));
 
         // ---------- стеження ----------
-        LinearLayout watch = card(null);
+        LinearLayout watchGroup = group(null);
+        LinearLayout watch = item(watchGroup);
         enabledSwitch = new Switch(this);
         enabledSwitch.setText("Стежити за тривогою");
         enabledSwitch.setTextSize(16);
@@ -168,11 +192,12 @@ public class MainActivity extends Activity implements SharedPreferences.OnShared
             }
         });
         watch.addView(enabledSwitch);
-        settings.addView(watch, matchWrap(dp(8)));
+        settings.addView(watchGroup, matchWrap(dp(8)));
 
         // ---------- місце ----------
-        LinearLayout where = card("Місце");
-        where.addView(fieldLabel("Область"));
+        LinearLayout whereGroup = group("Місце");
+        LinearLayout where = item(whereGroup);
+        where.addView(fieldLabel0("Область"));
         final Spinner spinner = new Spinner(this);
         regionSpinner = spinner;
         ArrayAdapter<String> ad = new ArrayAdapter<String>(this, android.R.layout.simple_spinner_item, AlertSource.REGIONS);
@@ -212,7 +237,7 @@ public class MainActivity extends Activity implements SharedPreferences.OnShared
         partial.setText("Сповіщати й про тривогу в окремих громадах");
         partial.setTextColor(TEXT);
         partial.setTextSize(15);
-        partial.setPadding(0, dp(12), 0, 0);
+        partial.setMinHeight(dp(48));
         partial.setChecked(prefs.getBoolean(Prefs.PARTIAL, false));
         partial.setOnCheckedChangeListener(new CompoundButton.OnCheckedChangeListener() {
             public void onCheckedChanged(CompoundButton c, boolean v) {
@@ -220,13 +245,13 @@ public class MainActivity extends Activity implements SharedPreferences.OnShared
                 if (prefs.getBoolean(Prefs.ENABLED, true)) MonitorService.checkNow(MainActivity.this);
             }
         });
-        where.addView(partial);
+        item(whereGroup).addView(partial);
         // автовизначення району за геопозицією (з перевіркою правдоподібності точок — РЕБ, підміна GPS)
         autoSwitch = new Switch(this);
         autoSwitch.setText("Визначати район автоматично (геопозиція)");
         autoSwitch.setTextColor(TEXT);
         autoSwitch.setTextSize(15);
-        autoSwitch.setPadding(0, dp(12), 0, 0);
+        autoSwitch.setMinHeight(dp(48));
         autoSwitch.setChecked(prefs.getBoolean(Prefs.AUTO_PLACE, false));
         autoSwitch.setOnCheckedChangeListener(new CompoundButton.OnCheckedChangeListener() {
             public void onCheckedChanged(CompoundButton c, boolean v) {
@@ -239,29 +264,30 @@ public class MainActivity extends Activity implements SharedPreferences.OnShared
                 }
             }
         });
-        where.addView(autoSwitch);
+        LinearLayout autoItem = item(whereGroup);
+        autoItem.addView(autoSwitch);
         autoInfo = text("", 12, MUTED, false);
-        where.addView(autoInfo);
-        if (Flavor.PLAY) {   // у версії з Google Play немає постійної служби — район вибирають вручну
-            autoSwitch.setVisibility(View.GONE);
-            autoInfo.setVisibility(View.GONE);
-        }
+        autoItem.addView(autoInfo);
+        if (Flavor.PLAY) autoItem.setVisibility(View.GONE);   // у версії з Google Play немає постійної служби — район вибирають вручну
         updateAutoUi();
-        settings.addView(where, matchWrap(dp(12)));
+        settings.addView(whereGroup, matchWrap(dp(20)));
 
         // ---------- сповіщення ----------
-        LinearLayout notif = card("Сповіщення");
+        LinearLayout notifGroup = group("Сповіщення");
+        LinearLayout notif = item(notifGroup);
         final Switch quiet = new Switch(this);
         quiet.setText("Лише сповіщення — без голосу і сирени");
         quiet.setTextColor(TEXT);
         quiet.setTextSize(15);
-        quiet.setPadding(0, dp(10), 0, dp(4));
+        quiet.setPadding(0, 0, 0, dp(4));
+        quiet.setMinHeight(dp(48));
         quiet.setChecked(prefs.getBoolean(Prefs.NOTIFY_ONLY, false));
         notif.addView(quiet);
         TextView quietHint = text("Сповіщення буде зафарбоване кольором тривоги (червоний) або відбою (зелений).", 12, MUTED, false);
         notif.addView(quietHint);
 
-        final TextView voiceLabel = fieldLabel("Голос перед сиреною");
+        notif = item(notifGroup);
+        final TextView voiceLabel = fieldLabel0("Голос перед сиреною");
         notif.addView(voiceLabel);
         final Spinner voice = new Spinner(this);
         final String[] voiceIds = {"tetiana", "mykyta", "off"};
@@ -289,7 +315,8 @@ public class MainActivity extends Activity implements SharedPreferences.OnShared
         });
         for (View x : soundViews) { x.setEnabled(!quiet.isChecked()); x.setAlpha(quiet.isChecked() ? 0.6f : 1f); }
 
-        notif.addView(fieldLabel("Свої звуки"));
+        notif = item(notifGroup);
+        notif.addView(fieldLabel0("Свої звуки"));
         LinearLayout row2 = row();
         row2.addView(button("Сирена", false, new View.OnClickListener() {
             public void onClick(View v) { pickSound(PICK_ALARM); }
@@ -311,9 +338,9 @@ public class MainActivity extends Activity implements SharedPreferences.OnShared
         View batt = button("Дозволити роботу у фоні", 0, OUTLINED, new View.OnClickListener() {
             public void onClick(View v) { askBattery(true); }
         });
-        LinearLayout.LayoutParams bl = matchWrap(dp(12));
-        notif.addView(batt, bl);
-        if (Flavor.PLAY) batt.setVisibility(View.GONE);   // push доходить і без винятків для батареї
+        notif = item(notifGroup);
+        notif.addView(batt, matchWrap(0));
+        if (Flavor.PLAY) notif.setVisibility(View.GONE);   // push доходить і без винятків для батареї
         if (Build.VERSION.SDK_INT >= 26 && !Flavor.PLAY) {
             // Android вимагає постійне сповіщення для роботи у фоні; його можна сховати в налаштуваннях каналу
             View hide = button("Сховати постійне сповіщення", 0, OUTLINED, new View.OnClickListener() {
@@ -333,7 +360,7 @@ public class MainActivity extends Activity implements SharedPreferences.OnShared
             notif.addView(hide, matchWrap(dp(8)));
             notif.addView(text("Вимкніть «Фонова робота» — стеження продовжить працювати, а сповіщення прийдуть лише при тривозі й відбої.", 12, MUTED, false));
         }
-        settings.addView(notif, matchWrap(dp(12)));
+        settings.addView(notifGroup, matchWrap(dp(20)));
 
         // ---------- кнопки ----------
         LinearLayout row = row();
@@ -355,28 +382,31 @@ public class MainActivity extends Activity implements SharedPreferences.OnShared
             }
         }), weight(dp(8)));
         // ---------- оновлення ----------
-        LinearLayout upd = card("Оновлення");
+        LinearLayout updGroup = group("Оновлення");
+        LinearLayout upd = item(updGroup);
         versionInfo = text("", 14, TEXT, false);
-        versionInfo.setPadding(0, dp(8), 0, dp(4));
+        versionInfo.setPadding(0, 0, 0, dp(4));
         upd.addView(versionInfo);
         upd.addView(button("Перевірити оновлення", 0, OUTLINED, new View.OnClickListener() {
             public void onClick(View v) { checkUpdateNow(); }
         }), matchWrap(dp(8)));
-        if (!Flavor.PLAY) settings.addView(upd, matchWrap(dp(12)));   // у Google Play оновлює магазин
+        if (!Flavor.PLAY) settings.addView(updGroup, matchWrap(dp(20)));   // у Google Play оновлює магазин
 
-        LinearLayout tests = card("Перевірка звуку і сповіщень");
-        tests.addView(row, matchWrap(dp(10)));
-        settings.addView(tests, matchWrap(dp(12)));
+        LinearLayout testsGroup = group("Перевірка звуку і сповіщень");
+        item(testsGroup).addView(row, matchWrap(0));
+        settings.addView(testsGroup, matchWrap(dp(20)));
+        for (LinearLayout g : new LinearLayout[]{watchGroup, whereGroup, notifGroup, updGroup, testsGroup})
+            Expressive.shapeGroup(g, CARD, dp(24), dp(4));
 
         // ---------- головний екран: кнопки ----------
         LinearLayout homeRow = row();
         homeRow.addView(button("Налаштування", R.drawable.ic_settings, TONAL_BTN, new View.OnClickListener() {
             public void onClick(View v) { showSettings(true); }
-        }), new LinearLayout.LayoutParams(0, dp(52), 2f));
+        }), new LinearLayout.LayoutParams(0, dp(56), 2f));
         View hush = button("Тиша", R.drawable.ic_volume_off, FILLED, new View.OnClickListener() {
             public void onClick(View v) { Sounds.stop(); }
         });
-        LinearLayout.LayoutParams hl = new LinearLayout.LayoutParams(0, dp(52), 1f);
+        LinearLayout.LayoutParams hl = new LinearLayout.LayoutParams(0, dp(56), 1f);
         hl.leftMargin = dp(8);
         homeRow.addView(hush, hl);
         home.addView(homeRow, matchWrap(dp(16)));
@@ -435,6 +465,35 @@ public class MainActivity extends Activity implements SharedPreferences.OnShared
         return t;
     }
 
+    /** Підпис поля на початку плитки (без верхнього відступу). */
+    private TextView fieldLabel0(String s) {
+        TextView t = text(s, 13, MUTED, false);
+        t.setPadding(0, 0, 0, dp(4));
+        return t;
+    }
+
+    /** Група налаштувань (Material 3 Expressive): підпис над групою, далі плитки з проміжком 2 dp. */
+    private LinearLayout group(String caption) {
+        LinearLayout g = new LinearLayout(this);
+        g.setOrientation(LinearLayout.VERTICAL);
+        if (caption != null) {
+            TextView t = text(caption, 14, PRIMARY, true);
+            t.setPadding(dp(16), 0, 0, dp(8));
+            g.addView(t);
+        }
+        return g;
+    }
+
+    /** Плитка групи; форму (кути) задає Expressive.shapeGroup, коли група зібрана. */
+    private LinearLayout item(LinearLayout group) {
+        LinearLayout c = new LinearLayout(this);
+        c.setOrientation(LinearLayout.VERTICAL);
+        c.setPadding(dp(16), dp(14), dp(16), dp(14));
+        c.setTag("item");
+        group.addView(c, matchWrap(0));
+        return c;
+    }
+
     /** Material 3 «filled card»: тонований фон поверхні, великі заокруглення, без рамки й тіні. */
     private LinearLayout card(String caption) {
         LinearLayout c = new LinearLayout(this);
@@ -442,7 +501,7 @@ public class MainActivity extends Activity implements SharedPreferences.OnShared
         c.setPadding(dp(16), dp(16), dp(16), dp(16));
         GradientDrawable bg = new GradientDrawable();
         bg.setColor(CARD);
-        bg.setCornerRadius(dp(20));
+        bg.setCornerRadius(dp(28));
         c.setBackground(bg);
         if (caption != null) {
             TextView t = text(caption, 14, PRIMARY, true);
@@ -456,7 +515,7 @@ public class MainActivity extends Activity implements SharedPreferences.OnShared
     private View field(Spinner sp) {
         FrameLayout f = new FrameLayout(this);
         GradientDrawable g = new GradientDrawable();
-        g.setCornerRadius(dp(8));
+        g.setCornerRadius(dp(12));
         g.setStroke(dp(1), MUTED);
         f.setBackground(g);
         f.setPadding(dp(4), dp(2), dp(4), dp(2));
@@ -564,14 +623,15 @@ public class MainActivity extends Activity implements SharedPreferences.OnShared
         t.setSingleLine(false);
         btn.addView(t);
         GradientDrawable shape = new GradientDrawable();
-        shape.setCornerRadius(dp(24));
+        shape.setCornerRadius(dp(28));
         shape.setColor(kind == FILLED ? PRIMARY : kind == TONAL_BTN ? TONAL : Color.TRANSPARENT);
         if (kind == OUTLINED) shape.setStroke(dp(1), MUTED);
         GradientDrawable mask = new GradientDrawable();
-        mask.setCornerRadius(dp(24));
+        mask.setCornerRadius(dp(28));
         mask.setColor(Color.WHITE);
         Drawable bg = new RippleDrawable(ColorStateList.valueOf((fg & 0x00FFFFFF) | 0x33000000), shape, mask);
         btn.setBackground(bg);
+        Expressive.pressMorph(btn, dp(28), dp(12), shape, mask);
         btn.setClickable(true);
         btn.setFocusable(true);
         btn.setContentDescription(s);
@@ -589,11 +649,21 @@ public class MainActivity extends Activity implements SharedPreferences.OnShared
         return t;
     }
 
+    /** Колір і форма картки: спокійні стани — м'якші кути, тривога — щільніші (зміна плавна, «пружна»). */
     private void paintCard(int color) {
-        GradientDrawable g = new GradientDrawable(GradientDrawable.Orientation.TL_BR,
-                new int[]{color, darken(color, 0.12f)});
-        g.setCornerRadius(dp(28));
-        statusCard.setBackground(g);
+        boolean alert = color != GREEN && color != GRAY;
+        if (statusBg == null) {
+            statusBg = new GradientDrawable(GradientDrawable.Orientation.TL_BR, new int[]{color, darken(color, 0.12f)});
+            statusCard.setBackground(statusBg);
+        } else statusBg.setColors(new int[]{color, darken(color, 0.12f)});
+        float r = dp(alert ? 16 : 36);
+        if (statusRadius < 0) statusBg.setCornerRadius(r);
+        else if (statusRadius != r) Expressive.morphRadius(statusBg, statusRadius, r);
+        statusRadius = r;
+        if (badge != null) {
+            badge.setAlert(alert);
+            badgeIcon.setImageResource(alert ? R.drawable.ic_notif : color == GREEN ? R.drawable.ic_notif_off : R.drawable.ic_notif_wait);
+        }
     }
 
     private static int lighten(int c, float k) {
@@ -840,6 +910,7 @@ public class MainActivity extends Activity implements SharedPreferences.OnShared
         prefs.unregisterOnSharedPreferenceChangeListener(this);
         ticker.removeCallbacks(tick);
         ticker.removeCallbacks(mapTick);
+        if (badge != null) badge.stop();   // обертання значка — лише коли екран видно (поновить refresh())
         super.onPause();
     }
 
@@ -849,23 +920,20 @@ public class MainActivity extends Activity implements SharedPreferences.OnShared
 
     // ---------- карта цілей ----------
 
-    /** Перемикач «Простий / Карта» (Material segmented button). */
+    /**
+     * Перемикач «Простий / Карта» — з'єднана група кнопок (Material 3 Expressive): дві окремі кнопки з проміжком 2 dp;
+     * обрана стає повністю круглою і зафарбованою, внутрішні кути необраної — маленькі. Розмір не змінюється.
+     */
     private View segmented(final String[] labels, int sel) {
         LinearLayout box = row();
-        GradientDrawable g = new GradientDrawable();
-        g.setCornerRadius(dp(20));
-        g.setStroke(dp(1), MUTED);
-        box.setBackground(g);
-        box.setPadding(dp(1), dp(1), dp(1), dp(1));
         segs.clear();
         for (int i = 0; i < labels.length; i++) {
             final int idx = i;
             TextView t = text(labels[i], 14, TEXT, true);
             t.setGravity(Gravity.CENTER);
-            t.setPadding(dp(12), 0, dp(12), 0);
-            t.setMinHeight(dp(38));
-            // ширина з запасом під «✓», щоб перемикач не змінював розмір
-            t.setMinWidth((int) (t.getPaint().measureText("✓ " + labels[i]) + dp(24) + 1));
+            t.setPadding(dp(16), 0, dp(16), 0);
+            t.setMinHeight(dp(40));
+            t.setMinWidth((int) (t.getPaint().measureText(labels[i]) + dp(32) + 1));
             t.setContentDescription(labels[i]);
             t.setClickable(true);
             t.setOnClickListener(new View.OnClickListener() {
@@ -874,8 +942,13 @@ public class MainActivity extends Activity implements SharedPreferences.OnShared
                     applyMode();
                 }
             });
+            GradientDrawable g = new GradientDrawable();
+            t.setBackground(g);
+            t.setTag(new float[]{-1});
             segs.add(t);
-            box.addView(t, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(38)));
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(40));
+            lp.leftMargin = i == 0 ? 0 : dp(2);
+            box.addView(t, lp);
         }
         return box;
     }
@@ -883,21 +956,40 @@ public class MainActivity extends Activity implements SharedPreferences.OnShared
     private void applyMode() {
         boolean on = prefs.getBoolean(Prefs.MAP_VIEW, false);
         for (int i = 0; i < segs.size(); i++) {
-            boolean s = (i == 1) == on;
-            TextView t = segs.get(i);
-            GradientDrawable g = new GradientDrawable();
-            float r = dp(19);
-            g.setCornerRadii(i == 0 ? new float[]{r, r, 0, 0, 0, 0, r, r} : new float[]{0, 0, r, r, r, r, 0, 0});
-            g.setColor(s ? TONAL : Color.TRANSPARENT);
-            t.setBackground(g);
-            t.setTextColor(s ? ON_TONAL : TEXT);
-            t.setText((s ? "✓ " : "") + (i == 0 ? "Простий" : "Карта"));
+            final boolean s = (i == 1) == on;
+            final TextView t = segs.get(i);
+            final GradientDrawable g = (GradientDrawable) t.getBackground();
+            final float[] cur = (float[]) t.getTag();
+            final float full = dp(20), to = s ? full : dp(6);
+            final boolean first = i == 0;
+            g.setColor(s ? PRIMARY : CARD);
+            t.setTextColor(s ? ON_PRIMARY : TEXT);
+            t.setSelected(s);
+            if (cur[0] < 0) { cur[0] = to; setInner(g, first, full, to); }
+            else if (cur[0] != to) {
+                android.animation.ValueAnimator va = android.animation.ValueAnimator.ofFloat(cur[0], to);
+                va.setDuration(450);
+                va.setInterpolator(new android.view.animation.OvershootInterpolator(2f));
+                va.addUpdateListener(new android.animation.ValueAnimator.AnimatorUpdateListener() {
+                    public void onAnimationUpdate(android.animation.ValueAnimator a) {
+                        cur[0] = Math.max(0f, (Float) a.getAnimatedValue());
+                        setInner(g, first, full, cur[0]);
+                    }
+                });
+                va.start();
+            }
         }
         mapCard.setVisibility(on ? View.VISIBLE : View.GONE);
         statusCard.setMinimumHeight(on ? 0 : dp(200));
         chips.setVisibility(chips.getChildCount() > 0 && !on ? View.VISIBLE : View.GONE);
         title.setTextSize(on ? 24 : 30);
         if (on) { loadGeo(); ticker.removeCallbacks(mapTick); ticker.post(mapTick); }
+    }
+
+    /** Зовнішні кути — повні, внутрішні (до сусідньої кнопки) — inner. */
+    private static void setInner(GradientDrawable g, boolean first, float full, float inner) {
+        g.setCornerRadii(first ? new float[]{full, full, inner, inner, inner, inner, full, full}
+                : new float[]{inner, inner, full, full, full, full, inner, inner});
     }
 
     private void buildMapCard() {
