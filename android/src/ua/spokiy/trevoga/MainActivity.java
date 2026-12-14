@@ -71,7 +71,8 @@ public class MainActivity extends Activity implements SharedPreferences.OnShared
     private Spinner raionSpinner, regionSpinner;
     private Switch autoSwitch;
     private TextView autoInfo;
-    static final int REQ_LOCATION = 41, REQ_NOTIF = 42;
+    static final int REQ_LOCATION = 41, REQ_NOTIF = 42, REQ_BG_LOCATION = 43;
+    private boolean autoFlow;   // версія для Play: людина саме вмикає автовизначення (після дозволу — крок «Завжди»)
     private Switch enabledSwitch;
     private final List<Integer> raionUids = new ArrayList<Integer>();
     private final Handler ticker = new Handler();
@@ -252,9 +253,10 @@ public class MainActivity extends Activity implements SharedPreferences.OnShared
         autoSwitch.setTextColor(TEXT);
         autoSwitch.setTextSize(15);
         autoSwitch.setMinHeight(dp(48));
-        autoSwitch.setChecked(prefs.getBoolean(Prefs.AUTO_PLACE, false));
+        autoSwitch.setChecked(Prefs.autoOn(this));
         autoSwitch.setOnCheckedChangeListener(new CompoundButton.OnCheckedChangeListener() {
             public void onCheckedChanged(CompoundButton c, boolean v) {
+                if (Flavor.PLAY) { playAutoToggled(v); return; }
                 prefs.edit().putBoolean(Prefs.AUTO_PLACE, v).apply();
                 if (v) askLocation();
                 updateAutoUi();
@@ -268,7 +270,9 @@ public class MainActivity extends Activity implements SharedPreferences.OnShared
         autoItem.addView(autoSwitch);
         autoInfo = text("", 12, MUTED, false);
         autoItem.addView(autoInfo);
-        if (Flavor.PLAY) autoItem.setVisibility(View.GONE);   // у версії з Google Play немає постійної служби — район вибирають вручну
+        autoInfo.setOnClickListener(new View.OnClickListener() {
+            public void onClick(View v) { if (Flavor.PLAY && Prefs.autoOn(MainActivity.this) && !bgLocation()) askBackground(); }
+        });
         updateAutoUi();
         settings.addView(whereGroup, matchWrap(dp(20)));
 
@@ -704,6 +708,15 @@ public class MainActivity extends Activity implements SharedPreferences.OnShared
         }
         // лише тестова збірка (сервер-імітація): імітація push для автотесту версії Google Play
         if (Flavor.hooks != null && i.hasExtra("push") && AlertSource.embeddedFixed(this)) Flavor.hooks.debugPush(this, i.getStringExtra("push"));
+        if (Flavor.hooks != null && AlertSource.embeddedFixed(this)) {   // лише тестова збірка
+            if (i.hasExtra("auto")) {
+                boolean on = i.getBooleanExtra("auto", false);
+                prefs.edit().putBoolean(Prefs.AUTO_PLACE_PLAY, on).remove(Prefs.AUTO_REGION).remove(Prefs.AUTO_RAION)
+                        .remove(Prefs.AUTO_FIX).remove(Prefs.AUTO_FILTER).remove(Prefs.MOVED_AUTO).apply();
+                MonitorService.L("GEO тест: автовизначення " + (on ? "увімкнено" : "вимкнено"));
+            }
+            if (i.hasExtra("geo")) Flavor.hooks.debugGeo(this, i.getStringExtra("geo"));
+        }
         if (i.getAction() == null) return;
         if (Updater.ACTION_UPDATE.equals(i.getAction()) && !Flavor.PLAY) askUpdate();
     }
@@ -858,17 +871,96 @@ public class MainActivity extends Activity implements SharedPreferences.OnShared
 
     private void askLocation() {
         if (hasLocation() || android.os.Build.VERSION.SDK_INT < 23) return;
-        requestPermissions(new String[]{android.Manifest.permission.ACCESS_FINE_LOCATION,
-                android.Manifest.permission.ACCESS_COARSE_LOCATION}, REQ_LOCATION);
+        // версія для Play — лише приблизна геопозиція (Wi-Fi і вишки): для району досить
+        requestPermissions(Flavor.PLAY ? new String[]{android.Manifest.permission.ACCESS_COARSE_LOCATION}
+                : new String[]{android.Manifest.permission.ACCESS_FINE_LOCATION, android.Manifest.permission.ACCESS_COARSE_LOCATION}, REQ_LOCATION);
     }
 
     @Override
     public void onRequestPermissionsResult(int req, String[] perms, int[] res) {
         if (req == REQ_NOTIF) { askBattery(false); return; }
+        if (req == REQ_BG_LOCATION) {
+            updateAutoUi();
+            if (prefs.getBoolean(Prefs.ENABLED, true)) MonitorService.checkNow(this);
+            return;
+        }
         if (req != REQ_LOCATION) return;
+        if (Flavor.PLAY && autoFlow) {
+            autoFlow = false;
+            if (!hasLocation()) {   // відмовили — автовизначення не вмикаємо, діє район, обраний вручну
+                prefs.edit().putBoolean(Prefs.AUTO_PLACE_PLAY, false).apply();
+                new AlertDialog.Builder(this)
+                        .setMessage("Без дозволу на геопозицію район визначити не можна — діє обраний вручну. "
+                                + "Увімкнути можна будь-коли тут же.")
+                        .setPositiveButton("OK", null).show();
+            } else askBackground();
+        }
         updateAutoUi();
         if (mapMe != null) updateMe();
         if (prefs.getBoolean(Prefs.ENABLED, true)) { MonitorService.start(this); MonitorService.checkNow(this); }
+    }
+
+    // ---------- автовизначення району: версія для Google Play ----------
+
+    private boolean bgLocation() {
+        if (Build.VERSION.SDK_INT < 29) return hasLocation();
+        return hasLocation() && checkSelfPermission("android.permission.ACCESS_BACKGROUND_LOCATION") == android.content.pm.PackageManager.PERMISSION_GRANTED;
+    }
+
+    /**
+     * Перемикач у версії для Play. Дозволи питаємо лише тут, коли людина сама вмикає автовизначення:
+     * спершу пояснення (що і навіщо, координати не залишають телефон), потім системний запит, потім — крок «Завжди».
+     */
+    private void playAutoToggled(boolean v) {
+        if (v == Prefs.autoOn(this)) return;
+        if (!v) {
+            prefs.edit().putBoolean(Prefs.AUTO_PLACE_PLAY, false).remove(Prefs.AUTO_REGION).remove(Prefs.AUTO_RAION)
+                    .remove(Prefs.MOVED_AUTO).putInt(Prefs.STATE, AlertSource.UNKNOWN).apply();
+            fillRaions();
+            updateAutoUi();
+            if (prefs.getBoolean(Prefs.ENABLED, true)) MonitorService.checkNow(this);
+            return;
+        }
+        autoSwitch.setChecked(false);   // увімкнеться після згоди
+        new AlertDialog.Builder(this)
+                .setTitle("Визначати район автоматично")
+                .setMessage("«Тривога» визначатиме ваш район за приблизною геопозицією (Wi-Fi і вишки, ±1–2 км), "
+                        + "щоб тривоги приходили для місця, де ви зараз, — зокрема коли програма закрита "
+                        + "(наприклад, уночі в поїзді).\n\n"
+                        + "Координати не залишають телефон: на сервер не надсилаються й нікому не передаються, "
+                        + "лише вибирають район. Підроблені точки, точки поза Україною й неможливі «стрибки» (РЕБ) відкидаються.\n\n"
+                        + "Далі Android попросить дозвіл на геопозицію. Вимкнути можна будь-коли тут же.")
+                .setPositiveButton("Продовжити", new DialogInterface.OnClickListener() {
+                    public void onClick(DialogInterface d, int w) {
+                        prefs.edit().putBoolean(Prefs.AUTO_PLACE_PLAY, true).remove(Prefs.AUTO_REGION).remove(Prefs.AUTO_RAION)
+                                .remove(Prefs.AUTO_FIX).remove(Prefs.AUTO_FILTER).remove(Prefs.AUTO_INFO).remove(Prefs.MOVED_AUTO).apply();
+                        updateAutoUi();
+                        if (!hasLocation()) { autoFlow = true; askLocation(); }
+                        else askBackground();
+                        if (prefs.getBoolean(Prefs.ENABLED, true)) MonitorService.checkNow(MainActivity.this);
+                    }
+                })
+                .setNegativeButton("Скасувати", null)
+                .show();
+    }
+
+    /** Крок «Завжди»: без нього район змінюється лише поки програма відкрита. Android 11+ відкриває для цього налаштування. */
+    private void askBackground() {
+        if (Build.VERSION.SDK_INT < 29 || bgLocation()) return;
+        String where = Build.VERSION.SDK_INT >= 30
+                ? "Android відкриє налаштування дозволу — виберіть «Дозволити завжди»."
+                : "Виберіть «Дозволити завжди».";
+        new AlertDialog.Builder(this)
+                .setTitle("Змінювати район і у фоні")
+                .setMessage("Щоб район змінювався, коли програма закрита (у дорозі, уночі), потрібен дозвіл на геопозицію «завжди». "
+                        + where + "\n\nБез нього район оновлюватиметься лише тоді, коли ви відкриваєте «Тривогу».")
+                .setPositiveButton("Дозволити", new DialogInterface.OnClickListener() {
+                    public void onClick(DialogInterface d, int w) {
+                        requestPermissions(new String[]{"android.permission.ACCESS_BACKGROUND_LOCATION"}, REQ_BG_LOCATION);
+                    }
+                })
+                .setNegativeButton("Лише коли відкрита", null)
+                .show();
     }
 
     private void updateAutoUi() {
@@ -890,6 +982,8 @@ public class MainActivity extends Activity implements SharedPreferences.OnShared
         if (!auto) info = "Район обирається вручну. Автовизначення: мережа (Wi-Fi/вишки) і GPS; неправдоподібні точки"
                 + " (РЕБ, підміна, «стрибки» в іншу країну) відкидаються, район лишається останній надійний.";
         else if (!hasLocation()) info = "Немає дозволу на геопозицію. Дозвольте його («Під час використання застосунку»).";
+        else if (Flavor.PLAY && !bgLocation()) info = prefs.getString(Prefs.AUTO_INFO, "Визначаю місце… Поки що — обране вручну.")
+                + "\n⚠ Лише коли програма відкрита. Торкніться, щоб дозволити «Завжди» — тоді район змінюватиметься й у фоні.";
         else info = prefs.getString(Prefs.AUTO_INFO, "Визначаю місце… Поки що — обране вручну.");
         autoInfo.setText(info);
     }
@@ -902,6 +996,8 @@ public class MainActivity extends Activity implements SharedPreferences.OnShared
         prefs.registerOnSharedPreferenceChangeListener(this);
         ticker.post(tick);
         ticker.post(mapTick);
+        // дозвіл на геопозицію могли змінити в налаштуваннях — оновити підписку на точки й підказку
+        if (Flavor.PLAY && Prefs.autoOn(this) && prefs.getBoolean(Prefs.ENABLED, true)) { updateAutoUi(); MonitorService.checkNow(this); }
     }
 
     @Override

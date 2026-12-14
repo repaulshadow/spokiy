@@ -18,4 +18,6 @@ interface Hooks {
     Intent stopSoundIntent(Context c);
     /** Лише тестова збірка: імітація push (JSON зрізу області). */
     void debugPush(Context c, String json);
+    /** Лише тестова збірка: точка геопозиції «lat,lon,acc,хвилин_уперед[,mock]». */
+    void debugGeo(Context c, String spec);
 }

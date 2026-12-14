@@ -58,6 +58,60 @@ final class GeoFilter {
 
     Fix lastAccepted() { return lastAccepted; }
 
+    // ---------- збереження стану між запусками (версія для Google Play: процес між точками зупиняється) ----------
+
+    private static org.json.JSONArray fixJ(Fix f) throws org.json.JSONException {
+        return new org.json.JSONArray().put(f.lat).put(f.lon).put((double) f.acc).put(f.time).put(f.gps);
+    }
+
+    private static Fix fixOf(org.json.JSONArray a) throws org.json.JSONException {
+        return a == null ? null : new Fix(a.getDouble(0), a.getDouble(1), (float) a.getDouble(2), a.getLong(3), a.getBoolean(4), false);
+    }
+
+    private static org.json.JSONArray placeJ(GeoLookup.Place p) throws org.json.JSONException {
+        return new org.json.JSONArray().put(p.region).put(p.raion);
+    }
+
+    private static GeoLookup.Place placeOf(org.json.JSONArray a) throws org.json.JSONException {
+        if (a == null) return null;
+        GeoLookup.Place p = new GeoLookup.Place();
+        p.region = a.getString(0);
+        p.raion = a.getInt(1);
+        return p;
+    }
+
+    /** Увесь стан фільтра (останні точки, кандидат на новий район, «далекі» точки) — рядком. */
+    String save() {
+        try {
+            org.json.JSONObject o = new org.json.JSONObject();
+            if (current != null) o.put("cur", placeJ(current));
+            if (lastAccepted != null) o.put("last", fixJ(lastAccepted));
+            if (lastNet != null) o.put("net", fixJ(lastNet));
+            if (candidate != null) o.put("cand", placeJ(candidate)).put("cn", candidateCount).put("cs", candidateSince);
+            org.json.JSONArray fa = new org.json.JSONArray();
+            for (Fix f : far) fa.put(fixJ(f));
+            o.put("far", fa);
+            return o.toString();
+        } catch (org.json.JSONException e) { return null; }
+    }
+
+    /** Відновити стан, збережений save(). Пошкоджений рядок — ігнорується (стан лишається порожнім). */
+    void load(String s) {
+        if (s == null) return;
+        try {
+            org.json.JSONObject o = new org.json.JSONObject(s);
+            current = placeOf(o.optJSONArray("cur"));
+            lastAccepted = fixOf(o.optJSONArray("last"));
+            lastNet = fixOf(o.optJSONArray("net"));
+            candidate = placeOf(o.optJSONArray("cand"));
+            candidateCount = o.optInt("cn", 0);
+            candidateSince = o.optLong("cs", 0);
+            far.clear();
+            org.json.JSONArray fa = o.optJSONArray("far");
+            if (fa != null) for (int i = 0; i < fa.length(); i++) far.add(fixOf(fa.getJSONArray(i)));
+        } catch (Exception ignored) { }
+    }
+
     static double distM(double lat1, double lon1, double lat2, double lon2) {
         double r = 6371000, p1 = Math.toRadians(lat1), p2 = Math.toRadians(lat2);
         double dp = p2 - p1, dl = Math.toRadians(lon2 - lon1);

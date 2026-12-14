@@ -10,9 +10,11 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
-    <!-- лише для крапки «Ви тут» на карті, поки програма відкрита -->
-    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
+    <!-- Лише приблизна геопозиція (Wi-Fi і вишки): крапка «Ви тут» на карті й автовизначення району (якщо людина
+         сама його ввімкне). «Завжди» — щоб район змінювався, коли програма закрита (уночі в поїзді). Координати не
+         залишають телефон. Точна (GPS) не запитується. -->
     <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
+    <uses-permission android:name="android.permission.ACCESS_BACKGROUND_LOCATION" />
 
     <application
         android:label="@string/app_name"
@@ -41,6 +43,9 @@
         <service android:name=".PlaySoundService" android:exported="false" android:foregroundServiceType="mediaPlayback" />
 
         <service android:name=".PollJob" android:exported="false" android:permission="android.permission.BIND_JOB_SERVICE" />
+
+        <!-- точки геопозиції від системи (автовизначення району) -->
+        <receiver android:name=".PlayGeoReceiver" android:exported="false" />
 
         <receiver android:name=".BootReceiver" android:exported="false">
             <intent-filter>

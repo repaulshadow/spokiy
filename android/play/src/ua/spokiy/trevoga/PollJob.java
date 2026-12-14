@@ -28,7 +28,12 @@ public class PollJob extends JobService {
     public boolean onStartJob(final JobParameters params) {
         new Thread(new Runnable() {
             public void run() {
-                try { PlayPush.sync(PollJob.this); PlayCore.apply(getApplicationContext(), null, false); }
+                try {
+                    PlayGeo.poll(getApplicationContext());   // переїхали, поки програма закрита? (остання відома точка)
+                    PlayGeo.sync(getApplicationContext());    // підписка на точки могла зникнути (перезапуск системи)
+                    PlayPush.sync(PollJob.this);
+                    PlayCore.apply(getApplicationContext(), null, false);
+                }
                 catch (Throwable ignored) { }
                 jobFinished(params, false);
             }

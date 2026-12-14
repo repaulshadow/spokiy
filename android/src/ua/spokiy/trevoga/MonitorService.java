@@ -65,6 +65,18 @@ public class MonitorService extends Service {
         else c.startService(i);
     }
 
+    /** Ресурс із res/raw як текст UTF-8. */
+    static String readRaw(Context c, int id) throws java.io.IOException {
+        java.io.InputStream in = c.getResources().openRawResource(id);
+        try {
+            java.io.ByteArrayOutputStream bo = new java.io.ByteArrayOutputStream();
+            byte[] buf = new byte[65536];
+            int n;
+            while ((n = in.read(buf)) > 0) bo.write(buf, 0, n);
+            return new String(bo.toByteArray(), "UTF-8");
+        } finally { in.close(); }
+    }
+
     private Notification lastNotif;
 
     private void postStatus(Notification n) {
