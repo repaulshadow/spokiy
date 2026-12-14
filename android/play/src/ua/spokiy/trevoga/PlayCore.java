@@ -46,6 +46,7 @@ final class PlayCore {
             p.edit().putString(PLACE, place).remove(Prefs.SINCE).remove(Prefs.CLEARED_AT).apply();
         } else if (placeChanged) moved = false;
         boolean first = !moved && (placeChanged || !p.contains(Prefs.KNOWN_STATE));
+        if (placeChanged) MonitorService.L("CORE місце " + place + (moved ? " (переїзд, було " + p.getInt(Prefs.KNOWN_STATE, -1) + ")" : " (нове)"));
         if (first) p.edit().putString(PLACE, place).remove(Prefs.THREATS).remove(Prefs.SINCE).remove(Prefs.CLEARED_AT)
                 .remove(Prefs.KNOWN_STATE).remove(Prefs.KNOWN_THREATS).remove(Prefs.KNOWN_LEVEL).remove(Prefs.MOVED_AUTO).apply();
         long now = System.currentTimeMillis();

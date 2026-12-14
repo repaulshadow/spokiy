@@ -209,6 +209,7 @@ public class MainActivity extends Activity implements SharedPreferences.OnShared
         spinner.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
             public void onItemSelected(AdapterView<?> p, View v, int pos, long id) {
                 String r = AlertSource.REGIONS[pos];
+                if (Prefs.autoActive(MainActivity.this)) return;   // список показує визначене автоматично — не ручний вибір
                 if (!r.equals(Prefs.region(MainActivity.this))) {
                     prefs.edit().putString(Prefs.REGION, r).putInt(Prefs.RAION, 0)
                             .putInt(Prefs.STATE, AlertSource.UNKNOWN).remove(Prefs.STATUS_TIME).apply();
@@ -224,6 +225,7 @@ public class MainActivity extends Activity implements SharedPreferences.OnShared
         raionSpinner.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
             public void onItemSelected(AdapterView<?> p, View v, int pos, long id) {
                 int uid = raionUids.get(pos);
+                if (Prefs.autoActive(MainActivity.this)) return;
                 if (uid != Prefs.raion(MainActivity.this)) {
                     prefs.edit().putInt(Prefs.RAION, uid).putInt(Prefs.STATE, AlertSource.UNKNOWN)
                             .remove(Prefs.STATUS_TIME).apply();
