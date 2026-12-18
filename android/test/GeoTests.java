@@ -25,6 +25,7 @@ public class GeoTests {
         realMap(g);
         filter(g);
         sparse(g);
+        coast(g);
         synthetic();
         System.out.println("Пройдено: " + passed + ", помилок: " + failed);
         System.exit(failed == 0 ? 0 : 1);
@@ -165,6 +166,16 @@ public class GeoTests {
     }
 
     static boolean geoIn(GeoLookup g, double lat, double lon) { return g.find(lat, lon) != null; }
+
+    /** Узбережжя: точка між спрощеною межею району й області (порт Одеси) або трохи в морі — найближчий район. */
+    static void coast(GeoLookup g) {
+        GeoLookup.Place p = g.find(46.49, 30.75);
+        check(p != null && "Одеська область".equals(p.region) && p.raion != 0, "узбережжя Одеси (порт): Одеський район, а не вся область — " + (p == null ? null : p.title()));
+        p = g.find(46.50, 30.76);
+        check(p != null && p.raion != 0, "точка в морі за ~1–2 км від Одеси (приблизна геопозиція): Одеський район — " + (p == null ? null : p.title()));
+        check(p != null && p.borderM <= 0, "така точка — «на межі» (потрібні дві точки)");
+        check(g.find(46.0, 31.5) == null, "відкрите море — поза Україною");
+    }
 
     /** Штучна карта: два райони-квадрати поруч, межа по довготі 30.0 — перевірка «дребезгу» на межі. */
     static void synthetic() throws Exception {

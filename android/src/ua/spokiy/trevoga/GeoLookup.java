@@ -114,7 +114,23 @@ final class GeoLookup {
             if (n == null) continue;
             return place(n, r.uid, r, lat, lon);
         }
-        // 3) лише область
+        // 3) поза всіма районами, але поруч (до 3 км): узбережжя й порти, де межі районів спрощені, — і приблизна
+        //    геопозиція (сітка ~2 км), що «зсуває» точку з берега в море. Беремо найближчий район, а не всю область
+        //    (інакше спрацьовувало б на тривогу в будь-якому районі області). Межа — «на межі», тож потрібні дві точки.
+        Area near = null;
+        double nd = NEAR_M;
+        for (Area r : raions) {
+            if (oblastName(r.oblast) == null) continue;
+            if (x < r.bbox[0] - NEAR_BOX || x > r.bbox[2] + NEAR_BOX || y < r.bbox[1] - NEAR_BOX || y > r.bbox[3] + NEAR_BOX) continue;
+            double d = borderDistanceM(r, lat, lon);
+            if (d < nd) { nd = d; near = r; }
+        }
+        if (near != null) {
+            Place p = place(oblastName(near.oblast), near.uid, near, lat, lon);
+            p.borderM = 0;
+            return p;
+        }
+        // 4) лише область
         for (Area o : oblasts) {
             if (!contains(o, x, y)) continue;
             String n = oblastName(o.uid);
@@ -122,6 +138,9 @@ final class GeoLookup {
         }
         return null;
     }
+
+    static final double NEAR_M = 3000;
+    private static final int NEAR_BOX = 400;   // ×1e4 градуса ≈ 4 км — відсів за рамкою перед точним розрахунком
 
     private static Place place(String region, int raion, Area a, double lat, double lon) {
         Place p = new Place();
