@@ -14,6 +14,7 @@
 // }
 
 import { Pusher, slices, signatures } from "./push.js";
+import { tfetch, within } from "./net.js";
 
 const UPSTREAM_DEFAULT = "https://api.alerts.in.ua";
 const NEPTUN_DEFAULT = "https://neptun.in.ua";
@@ -88,16 +89,31 @@ async function threats(env, ctx, url) {
   const key = new Request(url.origin + "/threats", { method: "GET" });
   const hit = await cache.match(key);
   if (hit) return hit;
+  const lastKey = new Request(url.origin + "/threats-last", { method: "GET" });
   let body, status = 200;
   try {
-    const r = await fetch((env.NEPTUN || NEPTUN_DEFAULT) + "/api/v1/threats", {
+    const r = await tfetch((env.NEPTUN || NEPTUN_DEFAULT) + "/api/v1/threats", {
       headers: { "User-Agent": "Trevoga/1.0 (+https://github.com/repaulshadow/spokiy)", Accept: "application/json" },
     });
     if (!r.ok) throw new Error("NEPTUN: відповідь " + r.status);
     body = JSON.stringify(trimThreats(await r.json()));
+    // остання вдала копія — на випадок, якщо NEPTUN зависне або впаде (до 10 хв)
+    ctx.waitUntil(cache.put(lastKey, new Response(body, { headers: { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "public, max-age=600" } })));
   } catch (e) {
+    const err = String(e && e.message ? e.message : e);
+    const last = await cache.match(lastKey).catch(() => null);
+    if (last) {
+      // карта не порожніє: остання вдала копія з позначкою (поле at — час NEPTUN, програма показує вік)
+      const j = await last.json();
+      j.stale = true;
+      j.error = err;
+      body = JSON.stringify(j);
+      status = 200;
+      const out = new Response(body, { status, headers: { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "public, max-age=5", ...CORS } });
+      return out;
+    }
     status = 502;
-    body = JSON.stringify({ ok: false, error: String(e && e.message ? e.message : e) });
+    body = JSON.stringify({ ok: false, error: err });
   }
   const out = new Response(body, {
     status,
@@ -282,8 +298,15 @@ export class AlertsHub {
     let now = Date.now();
     const d0 = this.due(now);
     if (d0.ain || d0.nep) {
-      if (!this.pending) this.pending = this.refresh().finally(() => { this.pending = null; });
-      await this.pending;
+      if (!this.pending) {
+        this.pending = this.refresh().finally(() => { this.pending = null; });
+        if (this.state.waitUntil) this.state.waitUntil(this.pending);
+      }
+      // є хоч якісь дані — чекаємо оновлення не довше 2,5 с, далі відповідаємо тим, що є (оновлення доробиться у фоні);
+      // даних немає зовсім (щойно запущено) — чекаємо до кінця (кожне джерело обмежене 6 с)
+      const have = this.ain.val || this.nep.val || this.uaFresh(now);
+      if (have) await within(this.pending, 2500);
+      else await this.pending;
       now = Date.now();
     }
     const reqUrl = new URL(request.url);
@@ -344,7 +367,7 @@ export class AlertsHub {
 
   async upstream(path) {
     const base = this.env.UPSTREAM || UPSTREAM_DEFAULT;
-    const r = await fetch(base + path, {
+    const r = await tfetch(base + path, {
       headers: {
         Authorization: "Bearer " + this.env.ALERTS_TOKEN,
         "User-Agent": "Trevoga-proxy/1.0",
@@ -394,7 +417,7 @@ export class AlertsHub {
   // Умова використання: видиме посилання на NEPTUN у програмах.
   async fromNeptun() {
     const base = this.env.NEPTUN || NEPTUN_DEFAULT;
-    const r = await fetch(base + "/api/v1/alerts", {
+    const r = await tfetch(base + "/api/v1/alerts", {
       headers: { "User-Agent": "Trevoga/1.0 (+https://github.com/repaulshadow/spokiy)", Accept: "application/json" },
     });
     if (!r.ok) throw new Error("NEPTUN: відповідь " + r.status);
@@ -462,7 +485,7 @@ export class AlertsHub {
 
   async uaGet(path) {
     this.ua.lastReq = Date.now();
-    const r = await fetch((this.env.UA_BASE || UA_BASE) + path, { headers: { Authorization: this.env.UA_TOKEN, Accept: "application/json", "User-Agent": "Trevoga/1.0" } });
+    const r = await tfetch((this.env.UA_BASE || UA_BASE) + path, { headers: { Authorization: this.env.UA_TOKEN, Accept: "application/json", "User-Agent": "Trevoga/1.0" } });
     if (r.status === 429) throw new Error("UkraineAlarm: ліміт запитів (429)");
     if (r.status === 401) throw new Error("UkraineAlarm: невірний ключ (401)");
     if (!r.ok) throw new Error("UkraineAlarm: відповідь " + r.status);

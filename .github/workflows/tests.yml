@@ -132,6 +132,7 @@ jobs:
     steps:
       - uses: actions/checkout@v5
       - run: node server/test/push.test.mjs
+      - run: node server/test/net.test.mjs
 
   mac:
     name: Mac — логіка, потік, наскрізний тест
