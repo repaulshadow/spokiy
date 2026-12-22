@@ -20,6 +20,8 @@ env:
 jobs:
   names:
     name: Назви районів = NEPTUN
+    # залежить від зовнішнього NEPTUN: його збій не повинен блокувати викладення виправлення сервера
+    continue-on-error: true
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -75,6 +77,8 @@ jobs:
 
   live:
     name: Живі дані NEPTUN і сервера, через проксі (Windows)
+    # перевіряє вже РОБОЧИЙ сервер і NEPTUN: коли вони збоять, саме виправлення сервера й треба викласти — не блокуємо
+    continue-on-error: true
     runs-on: windows-latest
     timeout-minutes: 10
     steps:
@@ -132,6 +136,7 @@ jobs:
     steps:
       - uses: actions/checkout@v5
       - run: node server/test/push.test.mjs
+      - run: node server/test/net.test.mjs
 
   mac:
     name: Mac — логіка, потік, наскрізний тест

@@ -93,6 +93,31 @@ jobs:
               lines.append("health: " + json.dumps(h.get("sources", h), ensure_ascii=False)[:1500])
           except Exception as ex:
               lines.append(f"health: {ex}")
+          # останні 3 год по 15 хв: запити Worker за статусом і помилки Durable Object — щоб розібрати збої (502, timeout)
+          try:
+              f3 = (now - dt.timedelta(hours=3)).strftime("%Y-%m-%dT%H:%M:%SZ")
+              q3 = """query($acc: String!, $f: Time!) { viewer { accounts(filter: {accountTag: $acc}) {
+                w: workersInvocationsAdaptive(limit: 500, filter: {datetime_geq: $f, scriptName: "trevoga"}) { dimensions { datetimeFifteenMinutes status } sum { requests errors subrequests } quantiles { wallTimeP99 } }
+                d: durableObjectsInvocationsAdaptiveGroups(limit: 500, filter: {datetime_geq: $f}) { dimensions { datetimeFifteenMinutes status } sum { requests errors } }
+              } } }"""
+              b3 = json.dumps({"query": q3, "variables": {"acc": acc, "f": f3}}).encode()
+              r3 = json.load(urllib.request.urlopen(urllib.request.Request("https://api.cloudflare.com/client/v4/graphql", data=b3, headers={
+                  "Authorization": "Bearer " + os.environ["CLOUDFLARE_API_TOKEN"], "Content-Type": "application/json"}), timeout=30))
+              if r3.get("errors"): lines.append("3 год: помилка " + r3["errors"][0].get("message", "")[:300])
+              else:
+                  a3 = r3["data"]["viewer"]["accounts"][0]
+                  def fmt(rows, wall):
+                      out = {}
+                      for r in rows:
+                          t = r["dimensions"]["datetimeFifteenMinutes"][11:16]
+                          e = out.setdefault(t, [])
+                          e.append(f'{r["dimensions"]["status"]}={r["sum"]["requests"]}' + (f'/err{r["sum"]["errors"]}' if r["sum"].get("errors") else "")
+                                   + (f' p99={round(r["quantiles"]["wallTimeP99"]/1000)}мс' if wall and r.get("quantiles") else ""))
+                      return " ¦ ".join(f"{t} " + ", ".join(v) for t, v in sorted(out.items()))
+                  lines.append("Worker 3 год (UTC, 15 хв): " + fmt(a3["w"], True))
+                  lines.append("DO 3 год (UTC, 15 хв): " + fmt(a3["d"], False))
+          except Exception as ex:
+              lines.append(f"3 год: {ex}")
           # по днях (UTC): запити Worker, запити й записи DO — ліміти Cloudflare рахуються на добу
           days = int(os.environ.get("DAYS") or "1")
           if days > 1:
