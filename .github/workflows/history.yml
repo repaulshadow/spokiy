@@ -83,10 +83,11 @@ jobs:
       - name: Our server log
         run: |
           python3 - <<'EOF'
-          import json, os, urllib.request, urllib.parse, datetime as dt
+          import json, os, sys, urllib.request, urllib.parse, datetime as dt
+          sys.path.insert(0, "test"); import admin_key
           server = json.load(open("config.json"))["server"]
           q = urllib.parse.quote(os.environ["FLT"])
-          data = json.load(urllib.request.urlopen(server + "/log?q=" + q, timeout=30))
+          data = json.load(urllib.request.urlopen(urllib.request.Request(server + "/log?q=" + q, headers=admin_key.headers("Trevoga-history/1.0")), timeout=30))
           kyiv = dt.timezone(dt.timedelta(hours=3))
           since = dt.datetime.now(dt.timezone.utc) - dt.timedelta(hours=int(os.environ["HOURS"]))
           n = 0

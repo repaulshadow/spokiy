@@ -1,5 +1,6 @@
 # Тижневий звіт: тривоги в Одеському районі (офіційна історія alerts.in.ua) і за скільки спрацьовувала програма
 # на кожному комп'ютері, обраному на цей район (звіти POST /report). Результат — анотації та Step Summary.
+import admin_key
 import json, os, statistics, urllib.parse, urllib.request, datetime as dt
 TOKEN = os.environ["ALERTS_TOKEN"]
 RAION, OBL, OBL_UID = os.environ.get("RAION", "Одеський район"), "Одеська область", 18
@@ -10,13 +11,17 @@ if since.tzinfo is None: since = since.replace(tzinfo=kyiv)
 server = json.load(open("config.json"))["server"]
 def T(s): return dt.datetime.fromisoformat(s.replace("Z", "+00:00")) if s else None
 def get(url, auth=False):
-    h = {"User-Agent": "Trevoga-report/1.0"}
+    # ключ сервера — лише нашому серверу, токен alerts.in.ua — лише alerts.in.ua
+    h = {"User-Agent": "Trevoga-report/1.0"} if auth else admin_key.headers("Trevoga-report/1.0")
     if auth: h["Authorization"] = "Bearer " + TOKEN
     return json.load(urllib.request.urlopen(urllib.request.Request(url, headers=h), timeout=60))
 def k(t): return t.astimezone(kyiv).strftime("%a %d.%m %H:%M:%S")
 def fmt(sec):
     sec = int(round(sec)); return f"{sec // 3600} год {sec % 3600 // 60} хв" if sec >= 3600 else f"{sec // 60} хв {sec % 60} с"
 out = []
+# Журнали GitHub Actions публічного репозиторію бачать усі, тож типово — лише підсумки: без id пристроїв і без розкладу,
+# коли комп'ютер увімкнено. DETAILS=true — повна таблиця (вмикати свідомо).
+DETAILS = os.environ.get("DETAILS") == "true"
 
 # 1. Офіційні тривоги, що стосуються району: сам район, уся область, громади району (частково)
 hist = get(f"https://api.alerts.in.ua/v1/regions/{OBL_UID}/alerts/month_ago.json", auth=True).get("alerts", [])
@@ -71,10 +76,10 @@ for a in alerts:
 def stats(xs):
     if not xs: return "немає даних"
     return f"n={len(xs)}, середня **{statistics.mean(xs):.1f} с**, мін {min(xs):.1f} с, макс {max(xs):.1f} с"
-for dev, rs in devices.items():
+for num, (dev, rs) in enumerate(sorted(devices.items(), key=lambda x: x[1][0]["srv"]), 1):
     starts = [r for r in rs if r.get("e") == "start"]
     vers = sorted({r.get("v") for r in rs})
-    lines += ["", f"## Комп'ютер id={dev} (версії {', '.join(vers)}; запусків {len(starts)}; звітів {len(rs)})"]
+    lines += ["", f"## Комп'ютер {('id=' + dev) if DETAILS else '№' + str(num) + (' (Mac)' if any(r.get('os') == 'mac' for r in rs) else ' (Windows)')} (версії {', '.join(vers)}; запусків {len(starts)}; звітів {len(rs)})"]
     st_ev = [(true_time(r), r) for r in rs if r.get("e") == "state" and r.get("first") != "1"]
     snd = [(true_time(r), r) for r in rs if r.get("e") == "sound"]
     d_alarm, d_clear, rows = [], [], []
@@ -96,13 +101,13 @@ for dev, rs in devices.items():
             rows.append(f"| {k(a['st'])} | {note} | |")
         else:
             rows.append(f"| {k(a['st'])} | {'' if da is None else f'+{da:.1f} с'} | {'' if dc is None else f'+{dc:.1f} с'} |")
-    print("::notice title=сирі звіти " + dev + "::" + " ¦ ".join(
+    if DETAILS: print("::notice title=сирі звіти " + dev + "::" + " ¦ ".join(
         f"{k(T(r['srv']))} {r.get('e')} {r.get('st') or r.get('kind') or ''} {('було ' + r['old']) if r.get('old') else ''} {r.get('src') or ''} {r.get('note') or ''} first={r.get('first','')}"
         for r in rs[-40:])[:3800])
     lines.append("Сирена після офіційного початку тривоги: " + stats(d_alarm))
     lines.append("Відбій після офіційного кінця: " + stats(d_clear))
-    missed = sum(1 for r in rows if "| |" in r.split(" | ", 1)[1][:4])
-    lines += ["", "| Тривога (офіц.) | Сирена на ПК | Відбій на ПК |", "|---|---|---|"] + rows
+    lines.append(f"Тривог, коли ПК вимкнений: {sum('вимкнений' in r for r in rows)}; ПК працював, але реакції немає: {sum('реакції немає' in r for r in rows)}")
+    if DETAILS: lines += ["", "| Тривога (офіц.) | Сирена на ПК | Відбій на ПК |", "|---|---|---|"] + rows
     srcs = {}
     for t, r in st_ev:
         if r.get("st") == "Alert": srcs[r.get("src")] = srcs.get(r.get("src"), 0) + 1

@@ -4,7 +4,13 @@
 // Вимкнено, доки немає секрету FCM_SA (JSON сервісного облікового запису Firebase), — тоді нічого не робить.
 // Програми для ПК, Mac і Android із сайту цим не користуються: для них усе лишається як було (/status і /stream).
 
+import { tfetch } from "./net.js";
+
 export const PUSH_V = 1;
+export const UNSENT = "?";              // замість підпису зрізу: останнє повідомлення не надіслано — надіслати знову
+const RETRY_MS = [1000, 3000, 7000];    // паузи між повторами (збій мережі, 429, 5xx, прострочений токен)
+const TTL = "3600s";                    // телефон без зв'язку: Google тримає до години лише ОСТАННІЙ стан області (collapse_key)
+
 const MAX_DATA = 3400;   // межа FCM — 4096 байт на повідомлення; із запасом
 
 /** Назва області → стабільний ключ (як norm() у програмах: нижній регістр, без «м. », Крим). */
@@ -81,12 +87,16 @@ export async function signJwt(sa, nowS) {
 
 /** Надсилач push. state: { token, exp } — кеш токена між викликами. fetchFn — для тестів. */
 export class Pusher {
-  constructor(env, fetchFn) {
+  constructor(env, fetchFn, sleepFn) {
     this.env = env;
-    this.fetch = fetchFn || ((...a) => fetch(...a));
+    this.fetch = fetchFn || ((u, o) => tfetch(u, o));   // із тайм-аутом: завислий запит — теж привід повторити
+    this.sleep = sleepFn || ((ms) => new Promise((res) => setTimeout(res, ms)));
+    this.gen = {};           // ключ області → номер останньої зміни: повтор старішого стану скасовується
+    this.busy = new Set();   // області, повідомлення яких ще надсилаються
+
     this.token = null;
     this.exp = 0;
-    this.stats = { sent: 0, failed: 0, lastAt: 0, lastErr: null };
+    this.stats = { sent: 0, failed: 0, retried: 0, lastAt: 0, lastErr: null };
     try { this.sa = env.FCM_SA ? JSON.parse(env.FCM_SA) : null; } catch { this.sa = null; this.stats.lastErr = "FCM_SA: не JSON"; }
   }
 
@@ -119,33 +129,58 @@ export class Pusher {
       method: "POST", headers: { Authorization: "Bearer " + token, "Content-Type": "application/json" },
       body: JSON.stringify({ message: {
         topic, data,
-        // високий пріоритет — доставка одразу, навіть коли телефон «спить»; ttl 5 хв — стару тривогу не доставляти
-        android: { priority: "HIGH", ttl: "300s", collapse_key: topic },
+        // високий пріоритет — доставка одразу, навіть коли телефон «спить». У повідомленні — повний стан області, а
+        // нове замінює попереднє, тож після відновлення зв'язку телефон дістане актуальний стан, а не стару тривогу
+        android: { priority: "HIGH", ttl: TTL, collapse_key: topic },
       } }),
     });
     if (r.status === 401) this.token = null;
-    if (!r.ok) throw new Error("FCM: відповідь " + r.status + " " + (await r.text()).slice(0, 200));
+    if (!r.ok) {
+      const e = new Error("FCM: відповідь " + r.status + " " + (await r.text()).slice(0, 200));
+      e.permanent = r.status >= 400 && r.status < 500 && r.status !== 401 && r.status !== 408 && r.status !== 429;
+      throw e;
+    }
+  }
+
+  /** Надіслати з повторами. "ok" | "old" (область уже змінилася знову — новіше повідомлення в дорозі) | "failed". */
+  async deliver(k, name, d, ts) {
+    const g = (this.gen[k] = (this.gen[k] || 0) + 1);
+    this.busy.add(k);
+    try { return await this.attempts(k, g, name, d, ts); }
+    finally { if (this.gen[k] === g) this.busy.delete(k); }
+  }
+
+  async attempts(k, g, name, d, ts) {
+    for (let i = 0; ; i++) {
+      if (this.gen[k] !== g) return "old";
+      try { await this.send(await oblastTopic(name), messageData(name, d, ts), Date.now()); this.stats.sent++; return "ok"; }
+      catch (e) {
+        this.stats.lastErr = String(e && e.message ? e.message : e).slice(0, 300);
+        if (this.gen[k] !== g) return "old";
+        if (e.permanent || i >= RETRY_MS.length) { this.stats.failed++; return "failed"; }
+        this.stats.retried++;
+        await this.sleep(RETRY_MS[i]);
+      }
+    }
   }
 
   /**
    * Надіслати зміни: prevSig/curSig — підписи зрізів, sl — поточні зрізи, names — ключ → назва області.
-   * Повертає оновлені names. Помилки не кидає (push — додатковий канал, сервер від нього не залежить).
+   * Повертає { names, failed }: оновлені назви й ключі областей, які не вдалося надіслати навіть із повторами.
+   * Помилки не кидає (push — додатковий канал, сервер від нього не залежить).
    */
   async pushChanges(prevSig, curSig, sl, names, now) {
-    if (!this.enabled) return names;
+    if (!this.enabled) return { names, failed: [] };
     const ts = new Date(now).toISOString();
-    const jobs = [];
+    const jobs = [], failed = [];
     for (const k of changed(prevSig, curSig)) {
       const name = (sl[k] && sl[k].n) || names[k];
       if (!name) continue;
       names[k] = name;
       const d = sl[k] ? sl[k].d : { r: [], o: [], c: [] };
-      jobs.push((async () => {
-        try { await this.send(await oblastTopic(name), messageData(name, d, ts), now); this.stats.sent++; }
-        catch (e) { this.stats.failed++; this.stats.lastErr = String(e && e.message ? e.message : e).slice(0, 300); }
-      })());
+      jobs.push(this.deliver(k, name, d, ts).then((r) => { if (r === "failed") failed.push(k); }));
     }
     if (jobs.length) { await Promise.all(jobs); this.stats.lastAt = now; }
-    return names;
+    return { names, failed };
   }
 }

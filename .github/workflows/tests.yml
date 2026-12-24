@@ -130,13 +130,16 @@ jobs:
           script: python3 android/test/android_e2e.py build/test.apk
 
   server:
-    name: Сервер — push (FCM)
+    name: Сервер — push, звіти, цілі
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with: { node-version: 22 }
       - run: node server/test/push.test.mjs
       - run: node server/test/net.test.mjs
+      - run: node --experimental-sqlite server/test/server.test.mjs
 
   mac:
     name: Mac — логіка, потік, наскрізний тест

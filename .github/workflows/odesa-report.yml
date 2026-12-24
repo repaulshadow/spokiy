@@ -9,6 +9,9 @@ on:
         default: ""
       raion:
         default: "Одеський район"
+      details:
+        description: "true — таблиця по кожній тривозі (увага: журнали публічного репозиторію бачать усі)"
+        default: "false"
 
 jobs:
   report:
@@ -18,6 +21,7 @@ jobs:
       ALERTS_TOKEN: ${{ secrets.ALERTS_TOKEN }}
       SINCE: ${{ inputs.since }}
       RAION: ${{ inputs.raion }}
+      DETAILS: ${{ inputs.details }}
       PYTHONUTF8: "1"
     steps:
       - uses: actions/checkout@v5

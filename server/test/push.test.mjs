@@ -1,7 +1,7 @@
 // Автотести push-модуля (node server/test/push.test.mjs): зрізи по областях, що змінилося, підпис JWT, надсилання.
 import { webcrypto, generateKeyPairSync, createVerify } from "node:crypto";
 if (!globalThis.crypto) globalThis.crypto = webcrypto;
-const { Pusher, slices, signatures, changed, messageData, oblastTopic, oblastKey, signJwt } = await import("../src/push.js");
+const { Pusher, UNSENT, slices, signatures, changed, messageData, oblastTopic, oblastKey, signJwt } = await import("../src/push.js");
 
 let passed = 0, failed = 0;
 const check = (c, n) => { if (c) passed++; else { failed++; console.log("FAIL: " + n); } };
@@ -57,9 +57,10 @@ const off = new Pusher({}, fake);
 await off.pushChanges({}, g1, s1, {}, Date.now());
 eq(0, calls.length, "вимкнено — жодного запиту");
 
-const pu = new Pusher({ FCM_SA: JSON.stringify(sa) }, fake);
+const naps = [];
+const pu = new Pusher({ FCM_SA: JSON.stringify(sa) }, fake, async (ms) => { naps.push(ms); });
 check(pu.enabled, "із секретом — увімкнено");
-let names = await pu.pushChanges({}, g1, s1, {}, Date.now());
+let { names } = await pu.pushChanges({}, g1, s1, {}, Date.now());
 const sends = calls.filter((x) => x.url.includes("messages:send"));
 eq(2, sends.length, "дві області — два повідомлення");
 eq(1, calls.filter((x) => x.url.includes("oauth2")).length, "токен отримано один раз");
@@ -69,14 +70,55 @@ check(m0.android.priority === "HIGH" && m0.topic.startsWith("o_") && !m0.notific
 eq({ "київ": KY, "одеська область": OD }, names, "назви областей запам'ятано");
 calls.length = 0;
 const g2 = signatures(slices(p2));
-names = await pu.pushChanges(g1, g2, slices(p2), names, Date.now());
+({ names } = await pu.pushChanges(g1, g2, slices(p2), names, Date.now()));
 const s2 = calls.filter((x) => x.url.includes("messages:send"));
 eq(1, s2.length, "відбій у Києві — одне повідомлення");
 eq({ r: [], o: [], c: [] }, JSON.parse(JSON.parse(s2[0].body).message.data.d), "відбій — порожній зріз");
 eq(0, calls.filter((x) => x.url.includes("oauth2")).length, "токен узято з кешу");
 failNext = true;
-await pu.pushChanges(g2, g1, s1, names, Date.now());
-check(pu.stats.failed === 1 && /500/.test(pu.stats.lastErr), "помилка FCM — порахована, без винятку");
+let res = await pu.pushChanges(g2, g1, s1, names, Date.now());
+check(pu.stats.failed === 0 && pu.stats.retried === 1 && res.failed.length === 0 && naps.length === 1, "разовий збій FCM — повтор, повідомлення дійшло");
+check(m0.android.ttl === "3600s" && m0.android.collapse_key === m0.topic, "телефон без зв'язку: година, лише останній стан");
+
+// стійкий збій: після всіх повторів область — у failed, і з позначкою UNSENT надсилається знову, навіть якщо стан повернувся
+let down = true;
+const flaky = async (url, opt) => {
+  if (url.includes("oauth2")) return new Response(JSON.stringify({ access_token: "tok", expires_in: 3600 }));
+  if (down) throw new Error("мережа");
+  calls.push({ url, body: opt.body }); return new Response("{}");
+};
+const pf = new Pusher({ FCM_SA: JSON.stringify(sa) }, flaky, async () => {});
+calls.length = 0;
+res = await pf.pushChanges(g2, g1, s1, names, Date.now());
+eq(["київ"], res.failed, "стійкий збій — область у failed");
+eq(1, pf.stats.failed, "стійкий збій — пораховано");
+eq(0, pf.busy.size, "після завершення — нічого не «в дорозі»");
+down = false;
+res = await pf.pushChanges({ ...g2, "київ": UNSENT }, g2, slices(p2), names, Date.now());
+check(calls.length === 1 && JSON.parse(calls[0].body).message.data.o === KY, "UNSENT — надсилається знову (навіть коли тривоги вже немає)");
+
+// 400 (помилка запиту) — повторювати марно
+let n400 = 0;
+const bad = async (url) => { if (url.includes("oauth2")) return new Response(JSON.stringify({ access_token: "tok" })); n400++; return new Response("bad", { status: 400 }); };
+res = await new Pusher({ FCM_SA: JSON.stringify(sa) }, bad, async () => {}).pushChanges(g2, g1, s1, names, Date.now());
+check(n400 === 1 && res.failed.length === 1, "400 — без повторів");
+
+// поки повторюємо тривогу, прийшов відбій: старе повідомлення не наздоганяє нове
+let wake, first = true;
+const order = [];
+const slow = async (url, opt) => {
+  if (url.includes("oauth2")) return new Response(JSON.stringify({ access_token: "tok", expires_in: 3600 }));
+  if (first) { first = false; throw new Error("мережа"); }
+  order.push(JSON.parse(JSON.parse(opt.body).message.data.d).o.length); return new Response("{}");
+};
+const po = new Pusher({ FCM_SA: JSON.stringify(sa) }, slow, () => new Promise((r) => { wake = r; }));
+const a1 = po.pushChanges(g2, g1, s1, names, Date.now());
+while (!wake) await new Promise((r) => setTimeout(r, 5));
+await po.pushChanges(g1, g2, slices(p2), names, Date.now());
+wake();
+res = await a1;
+eq([0], order, "застарілий повтор скасовано — дійшов лише відбій");
+eq([], res.failed, "скасований повтор — не помилка");
 
 console.log(`Пройдено: ${passed}, помилок: ${failed}`);
 process.exit(failed ? 1 : 0);

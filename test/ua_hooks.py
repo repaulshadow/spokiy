@@ -1,6 +1,7 @@
+import admin_key
 import json, urllib.request, collections
 server = json.load(open("config.json"))["server"]
-d = json.load(urllib.request.urlopen(urllib.request.Request(server + "/ua-hooks", headers={"User-Agent": "Trevoga-check/1.0"}), timeout=30))
+d = json.load(urllib.request.urlopen(urllib.request.Request(server + "/ua-hooks", headers=admin_key.headers("Trevoga-check/1.0")), timeout=30))
 rows, keys, st = [], collections.Counter(), collections.Counter()
 for h in d["hooks"]:
     try: b = json.loads(h["body"])

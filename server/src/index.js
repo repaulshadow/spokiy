@@ -13,8 +13,9 @@
 //               l: "red", t: ["ballistic_missiles", "drones"] }, ... ]   // u — uid місця, o — області, s — початок, l — рівень (red/yellow)
 // }
 
-import { Pusher, slices, signatures } from "./push.js";
+import { Pusher, slices, signatures, UNSENT } from "./push.js";
 import { tfetch, within } from "./net.js";
+import { isAdmin } from "./auth.js";
 
 const UPSTREAM_DEFAULT = "https://api.alerts.in.ua";
 const NEPTUN_DEFAULT = "https://neptun.in.ua";
@@ -51,6 +52,21 @@ async function hookSecret(key) {
   return Array.from(new Uint8Array(h)).map((b) => b.toString(16).padStart(2, "0")).join("").slice(0, 24);
 }
 
+// Звіти програм приймаються без пароля, тож обмежуємо: інакше стороння людина могла б вичерпати добовий ліміт
+// записів у базу (100 000), і сервер не зміг би зберігати стан тривог.
+const REPORT_IP_MIN = 300;     // з однієї адреси за хвилину (черга програми після обриву зв'язку — до 200)
+const REPORT_DEV_DAY = 600;    // від одного пристрою за добу (звичайно до 200)
+const REPORT_ALL_DAY = 5000;   // від усіх за добу: 2 записи на звіт — до 10% ліміту
+const REPORT_EVENTS = new Set(["start", "stop", "alive", "state", "sound"]);
+const ipHits = new Map();      // адреса → { m: хвилина, n } (у межах одного екземпляра Worker — дешевий перший бар'єр)
+function ipAllowed(ip, now) {
+  const m = Math.floor(now / 60000);
+  if (ipHits.size > 5000) ipHits.clear();
+  const e = ipHits.get(ip);
+  if (!e || e.m !== m) { ipHits.set(ip, { m, n: 1 }); return true; }
+  return ++e.n <= REPORT_IP_MIN;
+}
+
 const CORS = {
   "Access-Control-Allow-Origin": "*",
   "Access-Control-Allow-Methods": "GET, OPTIONS",
@@ -63,9 +79,12 @@ function json(obj, status = 200, extra = {}) {
   });
 }
 
-// Цілі на карті (дрони, ракети, КАБи) — з NEPTUN (/api/v1/threats; положення приблизні). Скорочуємо поля,
-// кешуємо на краю 10 с, щоб програми не навантажували NEPTUN. Умова: видиме посилання на NEPTUN.
-const THREATS_CACHE_S = 10;
+// Цілі на карті (дрони, ракети, КАБи) — з NEPTUN (/api/v1/threats; положення приблизні). Скорочуємо поля.
+// Один запит до NEPTUN раз на 10 с на всіх: кеш — у Durable Object (кеш на краю Cloudflare на адресах workers.dev
+// не гарантований). Умова: видиме посилання на NEPTUN.
+const THREATS_MS = 10000;
+const THREATS_LAST_MS = 600000;   // NEPTUN не відповідає — до 10 хв віддаємо останню вдалу копію з позначкою stale
+const THREATS_SAVE_MS = 60000;    // копію у сховищі оновлюємо не частіше ніж раз на хвилину (менше записів)
 const r4 = (x) => (typeof x === "number" && isFinite(x) ? Math.round(x * 1e4) / 1e4 : null);
 function trimThreats(j) {
   const items = (Array.isArray(j && j.threats) ? j.threats : [])
@@ -83,44 +102,6 @@ function trimThreats(j) {
       };
     });
   return { ok: true, at: (j && j.serverTime) || new Date().toISOString(), items };
-}
-async function threats(env, ctx, url) {
-  const cache = caches.default;
-  const key = new Request(url.origin + "/threats", { method: "GET" });
-  const hit = await cache.match(key);
-  if (hit) return hit;
-  const lastKey = new Request(url.origin + "/threats-last", { method: "GET" });
-  let body, status = 200;
-  try {
-    const r = await tfetch((env.NEPTUN || NEPTUN_DEFAULT) + "/api/v1/threats", {
-      headers: { "User-Agent": "Trevoga/1.0 (+https://github.com/repaulshadow/spokiy)", Accept: "application/json" },
-    });
-    if (!r.ok) throw new Error("NEPTUN: відповідь " + r.status);
-    body = JSON.stringify(trimThreats(await r.json()));
-    // остання вдала копія — на випадок, якщо NEPTUN зависне або впаде (до 10 хв)
-    ctx.waitUntil(cache.put(lastKey, new Response(body, { headers: { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "public, max-age=600" } })));
-  } catch (e) {
-    const err = String(e && e.message ? e.message : e);
-    const last = await cache.match(lastKey).catch(() => null);
-    if (last) {
-      // карта не порожніє: остання вдала копія з позначкою (поле at — час NEPTUN, програма показує вік)
-      const j = await last.json();
-      j.stale = true;
-      j.error = err;
-      body = JSON.stringify(j);
-      status = 200;
-      const out = new Response(body, { status, headers: { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "public, max-age=5", ...CORS } });
-      return out;
-    }
-    status = 502;
-    body = JSON.stringify({ ok: false, error: err });
-  }
-  const out = new Response(body, {
-    status,
-    headers: { "Content-Type": "application/json; charset=utf-8", "Cache-Control": `public, max-age=${status === 200 ? THREATS_CACHE_S : 3}`, ...CORS },
-  });
-  if (status === 200) ctx.waitUntil(cache.put(key, out.clone()));
-  return out;
 }
 
 export default {
@@ -143,12 +124,18 @@ export default {
 
     // Звіти програм про спрацювання (тривога/відбій/звук із часом) і їх перегляд
     if (url.pathname === "/report" && request.method === "POST") {
+      if (!ipAllowed(request.headers.get("CF-Connecting-IP") || "?", Date.now())) return json({ ok: false, error: "limit" }, 429);
       const body = await request.text();
       if (body.length > 4096) return json({ ok: false, error: "too big" }, 413);
-      try { JSON.parse(body); } catch { return json({ ok: false, error: "json" }, 400); }
+      let j;
+      try { j = JSON.parse(body); } catch { return json({ ok: false, error: "json" }, 400); }
+      if (!j || !/^[0-9a-f]{12}$/.test(String(j.id || "")) || !REPORT_EVENTS.has(j.e)) return json({ ok: false, error: "format" }, 400);
       const id = env.ALERTS.idFromName("ua");
       const r = await env.ALERTS.get(id).fetch("https://do/report", { method: "POST", body });
       return new Response(r.body, { status: r.status, headers: { "Content-Type": "application/json; charset=utf-8", ...CORS } });
+    }
+    if (url.pathname === "/ua-hooks" || url.pathname === "/reports" || url.pathname === "/log") {
+      if (!(await isAdmin(request, env))) return json({ ok: false, error: "not found" }, 404);
     }
     if (url.pathname === "/ua-hooks") {
       const r = await env.ALERTS.get(env.ALERTS.idFromName("ua")).fetch("https://do/ua-hooks");
@@ -173,7 +160,11 @@ export default {
       const r = await env.ALERTS.get(id).fetch("https://do/health");
       return new Response(r.body, { status: r.status, headers: { "Content-Type": "application/json; charset=utf-8", ...CORS } });
     }
-    if (url.pathname === "/threats") return threats(env, ctx, url);
+    if (url.pathname === "/threats") {
+      const r = await env.ALERTS.get(env.ALERTS.idFromName("ua")).fetch("https://do/threats");
+      return new Response(r.body, { status: r.status, headers: {
+        "Content-Type": "application/json; charset=utf-8", "Cache-Control": `public, max-age=${r.status === 200 ? 5 : 3}`, ...CORS } });
+    }
     if (url.pathname !== "/status") return json({ ok: false, error: "not found" }, 404);
 
     // 1) Кэш на краю
@@ -218,7 +209,10 @@ export class AlertsHub {
     this.uaDir = null;       // довідник регіонів: id -> { n: назва, t: тип, o: назва області, d: назва району }
     this.pending = null;     // спільний запит, якщо кілька прийшли одночасно
     this.pusher = new Pusher(env);   // push для версії з Google Play; без секрету FCM_SA — вимкнено
-    this.push = null;        // { sig: підписи зрізів по областях, names: ключ → назва } — що вже надіслано
+    this.push = null;        // { sig: підписи зрізів по областях, names: ключ → назва, stats } — що вже надіслано
+    this.thr = { body: null, okAt: 0, at: 0, err: null, savedAt: 0 };   // цілі NEPTUN: остання вдала копія
+    this.thrPending = null;
+    this.rep = null;         // лічильники звітів за добу: { day, all, dev: Map } — у пам'яті, щоб не читати базу щоразу
   }
 
   async load() {
@@ -231,6 +225,9 @@ export class AlertsHub {
     if (m.get("ua")) this.ua = m.get("ua");
     if (m.get("uaDir")) this.uaDir = m.get("uaDir");
     this.push = (await this.state.storage.get("push")) || null;
+    if (this.push && this.push.stats) this.pusher.stats = { ...this.pusher.stats, ...this.push.stats };   // лічильники переживають перезапуск
+    const th = await this.state.storage.get("thr");
+    if (th) this.thr = { ...this.thr, ...th, savedAt: th.okAt };
     const lg = await this.state.storage.get(["events", "seen"]);
     this.seen = lg.get("seen") || {};
     // Журнал подій — таблиця SQLite (зберігаємо 21 день)
@@ -276,14 +273,13 @@ export class AlertsHub {
       const rows = this.state.storage.sql.exec("SELECT t, body FROM uahook ORDER BY t DESC LIMIT 50").toArray();
       return json({ ok: true, hooks: rows });
     }
+    if (path === "/threats") return this.threats();
     if (path === "/report") {
-      const sql = this.state.storage.sql;
       const body = await request.text();
       let devId = "";
       try { devId = String(JSON.parse(body).id || "").slice(0, 32); } catch {}
-      const today = new Date().toISOString().slice(0, 10);
-      const n = sql.exec("SELECT COUNT(*) AS n FROM reports WHERE id = ? AND t >= ?", devId, today).toArray()[0].n;
-      if (n > 3000) return json({ ok: false, error: "limit" }, 429);   // захист від зациклення
+      if (!this.reportAllowed(devId)) return json({ ok: false, error: "limit" }, 429);
+      const sql = this.state.storage.sql;
       sql.exec("INSERT INTO reports VALUES (?, ?, ?)", new Date().toISOString(), devId, body);
       if (Math.random() < 0.01) sql.exec("DELETE FROM reports WHERE t < ?", new Date(Date.now() - 120 * 86400e3).toISOString());
       return json({ ok: true });
@@ -325,6 +321,8 @@ export class AlertsHub {
         ok: !!(this.fresh(this.ain, now) || this.fresh(this.nep, now)),
         service: "trevoga",
         token_set: !!this.env.ALERTS_TOKEN,
+        log_error: this.logErr || null,
+        reports_today: this.rep ? this.rep.all : null,
         neptun_fields: this.nepKeys || null,
         neptun_sample: this.nepSample || null,
         sources: {
@@ -342,6 +340,56 @@ export class AlertsHub {
       });
     }
     return this.reply();
+  }
+
+  /** Добові обмеження звітів. Лічильники — у пам'яті; з бази читаємо лише раз після запуску або зміни доби. */
+  reportAllowed(id) {
+    const day = new Date().toISOString().slice(0, 10);
+    if (!this.rep || this.rep.day !== day) {
+      this.rep = { day, all: 0, dev: new Map() };
+      for (const r of this.state.storage.sql.exec("SELECT id, COUNT(*) AS n FROM reports WHERE t >= ? GROUP BY id", day).toArray()) {
+        this.rep.dev.set(r.id, r.n);
+        this.rep.all += r.n;
+      }
+    }
+    const n = this.rep.dev.get(id) || 0;
+    if (n >= REPORT_DEV_DAY || this.rep.all >= REPORT_ALL_DAY) return false;
+    this.rep.dev.set(id, n + 1);
+    this.rep.all++;
+    return true;
+  }
+
+  /** Цілі NEPTUN: не частіше ніж раз на 10 с на всіх; збій — остання вдала копія (до 10 хв) з позначкою stale. */
+  async threats() {
+    const now = Date.now();
+    if (now - this.thr.at >= THREATS_MS) {
+      if (!this.thrPending) this.thrPending = this.loadThreats().finally(() => { this.thrPending = null; });
+      await this.thrPending;
+    }
+    const age = Date.now() - this.thr.okAt;
+    if (!this.thr.body || age > THREATS_LAST_MS) return json({ ok: false, error: this.thr.err || "немає даних" }, 502);
+    if (!this.thr.err) return new Response(this.thr.body, { headers: { "Content-Type": "application/json; charset=utf-8" } });
+    // age_s — скільки секунд тому дані взято в NEPTUN (за годинником сервера: на телефоні він може бути неточним)
+    return json({ ...JSON.parse(this.thr.body), stale: true, age_s: Math.round(age / 1000), error: this.thr.err });
+  }
+
+  async loadThreats() {
+    try {
+      const r = await tfetch((this.env.NEPTUN || NEPTUN_DEFAULT) + "/api/v1/threats", {
+        headers: { "User-Agent": "Trevoga/1.0 (+https://github.com/repaulshadow/spokiy)", Accept: "application/json" },
+      });
+      if (!r.ok) throw new Error("NEPTUN: відповідь " + r.status);
+      this.thr.body = JSON.stringify(trimThreats(await r.json()));
+      this.thr.okAt = Date.now();
+      this.thr.err = null;
+    } catch (e) {
+      this.thr.err = String(e && e.message ? e.message : e);
+    }
+    this.thr.at = Date.now();
+    if (!this.thr.err && this.thr.okAt - this.thr.savedAt >= THREATS_SAVE_MS) {
+      this.thr.savedAt = this.thr.okAt;
+      try { await this.state.storage.put("thr", { body: this.thr.body, okAt: this.thr.okAt }); } catch { /* не критично */ }
+    }
   }
 
   reply() {
@@ -552,7 +600,7 @@ export class AlertsHub {
   async onUaHook(body) {
     const now = Date.now();
     try { this.state.storage.sql.exec("INSERT INTO uahook VALUES (?, ?)", new Date(now).toISOString(), body.slice(0, 20000)); } catch {}
-    if (Math.random() < 0.02) this.state.storage.sql.exec("DELETE FROM uahook WHERE t < ?", new Date(now - 14 * 86400e3).toISOString());
+    if (Math.random() < 0.02) { try { this.state.storage.sql.exec("DELETE FROM uahook WHERE t < ?", new Date(now - 14 * 86400e3).toISOString()); } catch {} }
     let j;
     try { j = JSON.parse(body); } catch { return; }
     const items = Array.isArray(j) ? j : [j];
@@ -639,13 +687,14 @@ export class AlertsHub {
   uaChanged(how) {
     const msg = this.uaStreamMessage();
     for (const ws of this.state.getWebSockets()) { try { ws.send(msg); } catch {} }
-    const keys = new Set();
     const p = this.uaPayload();
+    // push — до журналу: навіть якщо база не приймає записів (вичерпано ліміт), тривога має дійти
+    if (this.pusher.enabled) this.state.waitUntil(this.pushUa(p).catch(() => {}));
+    const keys = new Set();
     for (const r of p.r) keys.add(r[1] + " · " + r[0] + " · " + (r[3] || ""));
     for (const o of p.o) keys.add(o[0] + " · " + (o[2] || ""));
     this.track("UkraineAlarm", keys);
     if (this.dirtyLog) { this.state.storage.put("seen", this.seen).catch(() => {}); this.dirtyLog = false; }
-    if (this.pusher.enabled) this.state.waitUntil(this.pushUa(p).catch(() => {}));
   }
 
   // Push (FCM) — по одному повідомленню на область, де щось змінилося. Лише за свіжих даних UkraineAlarm:
@@ -661,9 +710,17 @@ export class AlertsHub {
     } else {
       const prev = this.push.sig;
       this.push = { sig, names: this.push.names || {} };   // одразу — щоб паралельний виклик не надіслав те саме
-      this.push.names = await this.pusher.pushChanges(prev, sig, sl, this.push.names, now);
+      const { names, failed } = await this.pusher.pushChanges(prev, sig, sl, this.push.names, now);
+      this.push.names = { ...this.push.names, ...names };
+      // не вдалося навіть після повторів — позначаємо область «невідомо, що в телефонах»: наступна подія або звірка
+      // (до 90 с) надішле її поточний стан знову, хоч би він і повернувся до попереднього
+      for (const k of failed) this.push.sig[k] = UNSENT;
     }
-    await this.state.storage.put("push", this.push);
+    this.push.stats = this.pusher.stats;
+    // області, повідомлення яких ще в дорозі (повтори), у сховищі — «не надіслано»: після перезапуску надішлемо знову
+    const safe = { ...this.push, sig: { ...this.push.sig } };
+    for (const k of this.pusher.busy) safe.sig[k] = UNSENT;
+    try { await this.state.storage.put("push", safe); } catch { /* не критично: стан є в пам'яті */ }
   }
 
   // Будильник: heartbeat для потоку і звірка UkraineAlarm навіть коли ніхто не опитує /status
@@ -708,8 +765,13 @@ export class AlertsHub {
     return out;
   }
 
-  // Порівнюємо з попереднім станом джерела і записуємо початок/кінець
+  // Журнал — допоміжний: збій бази (напр., вичерпано добовий ліміт записів) не повинен зупинити тривоги
   track(src, keys) {
+    try { this.trackLog(src, keys); } catch (e) { this.logErr = String(e && e.message ? e.message : e).slice(0, 200); }
+  }
+
+  // Порівнюємо з попереднім станом джерела і записуємо початок/кінець
+  trackLog(src, keys) {
     const prev = new Set(this.seen[src] || []);
     const now = new Date().toISOString();
     const first = !this.seen[src];

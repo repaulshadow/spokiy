@@ -6,7 +6,7 @@ on:
     inputs:
       paths:
         description: "Шляхи через пробіл"
-        default: "/health /ua-hooks"
+        default: "/health"
 
 jobs:
   check:
@@ -21,4 +21,6 @@ jobs:
             echo "::notice title=$p::$body"
           done
       - if: ${{ contains(inputs.paths, '/ua-hooks') }}
+        env:
+          ALERTS_TOKEN: ${{ secrets.ALERTS_TOKEN }}
         run: python3 test/ua_hooks.py
