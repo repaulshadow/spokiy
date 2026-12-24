@@ -1,0 +1,3 @@
+package: name='ua.spokiy.trevoga' versionCode='29' versionName='3.16' platformBuildVersionName='17' platformBuildVersionCode='37' compileSdkVersion='37' compileSdkVersionCodename='17'
+sdkVersion:'21'
+targetSdkVersion:'35'
