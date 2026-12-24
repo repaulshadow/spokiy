@@ -116,6 +116,11 @@ def main():
     expect("Після перезапуску — тривога", r"STATE Alert", 60, m)
     expect_none("Після перезапуску — без повторної сирени", r"SOUND", 8, m)
     shot("04_map")
+    m = mark(); W.threats_stale = 240
+    expect("Карта: NEPTUN не відповідає — позначка «застаріло»", r"MAP цілі застарілі: 4 хв", 40, m)
+    shot("05_map_stale")
+    m = mark(); W.threats_stale = None
+    expect("Карта: NEPTUN відновився — цілі свіжі", r"MAP цілі свіжі", 40, m)
     subprocess.run(["defaults", "write", "ua.spokiy.trevoga", "mapView", "-bool", "false"])
     step("Без аварій", not any("Fatal error" in x or "Illegal instruction" in x for _, x in LOG), "")
     p.terminate()

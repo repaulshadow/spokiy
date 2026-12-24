@@ -239,7 +239,8 @@ struct MapView: View {
             ctx.fill(Path(ellipseIn: CGRect(x: p.x - 5, y: p.y - 5, width: 10, height: 10)), with: .color(Color(rgb: 0x1A73E8)))
         }
 
-        // цілі
+        // цілі (застарілі — напівпрозорі)
+        if model.staleMin > 0 { ctx.opacity = 0.47 }
         let pxPerKm = x.s * x.z / 111
         // маршрут — лише для вибраної цілі: пройдений шлях і прогноз за курсом (пунктир)
         if let t = model.threats.first(where: { $0.id == selected }) {

@@ -57,7 +57,9 @@ public class MainActivity extends Activity implements SharedPreferences.OnShared
     private static GeoLookup geoCache;
     private static ThreatMap.Cities citiesCache;
     private volatile boolean mapLoading;
-    private long mapAt;
+    private long mapAt;             // коли насправді взято цілі, що на карті (0 — цілей ще немає)
+    private boolean mapStale;       // сервер віддав стару копію: NEPTUN не відповідає
+    private int staleShown;
     private String mapErr;
     private LinearLayout home, settings;
     private ScrollView scroll;
@@ -1284,12 +1286,13 @@ public class MainActivity extends Activity implements SharedPreferences.OnShared
         new Thread(new Runnable() {
             public void run() {
                 List<ThreatMap.Threat> th = null;
-                org.json.JSONObject st = null;
+                org.json.JSONObject st = null, tj = null;
                 String err = null;
-                try { th = ThreatMap.parseThreats(new org.json.JSONObject(AlertSource.download(srv + "/threats"))); }
+                try { tj = new org.json.JSONObject(AlertSource.download(srv + "/threats")); th = ThreatMap.parseThreats(tj); }
                 catch (Exception e) { err = e.getMessage(); }
                 try { st = new org.json.JSONObject(AlertSource.download(srv + "/status")); } catch (Exception ignored) { }
                 final List<ThreatMap.Threat> fth = th;
+                final org.json.JSONObject ftj = tj;
                 final org.json.JSONObject fst = st;
                 final String ferr = err;
                 runOnUiThread(new Runnable() {
@@ -1297,14 +1300,29 @@ public class MainActivity extends Activity implements SharedPreferences.OnShared
                         mapLoading = false;
                         updateMe();
                         if (fst != null) map.setAlerts(fst);
-                        if (fth != null) { mapAt = System.currentTimeMillis(); mapErr = null; map.setThreats(fth); fillLegend(); }
-                        else mapErr = ferr;
+                        long now = System.currentTimeMillis();
+                        if (fth != null) {
+                            mapAt = ThreatAge.dataAt(ftj, now); mapStale = ftj.optBoolean("stale", false); mapErr = null;
+                            map.setThreats(fth);
+                        } else {
+                            mapErr = ferr;
+                            if (mapAt > 0 && ThreatAge.drop(mapAt, now)) {   // давні цілі не показуємо: вони вже деінде
+                                mapAt = 0; mapStale = false; map.setThreats(new java.util.ArrayList<ThreatMap.Threat>());
+                            }
+                        }
+                        int sm = staleMin();
+                        map.setStale(sm > 0);
+                        if ((sm > 0) != (staleShown > 0)) MonitorService.L(sm > 0 ? "MAP цілі застарілі: " + sm + " хв" : "MAP цілі свіжі");
+                        staleShown = sm;
+                        fillLegend();
                         updateMapSummary();
                     }
                 });
             }
         }).start();
     }
+
+    private int staleMin() { return mapAt == 0 ? 0 : ThreatAge.staleMin(mapAt, mapStale, mapErr != null, System.currentTimeMillis()); }
 
     private String legendSig = "";
 
@@ -1318,16 +1336,17 @@ public class MainActivity extends Activity implements SharedPreferences.OnShared
         for (ThreatMap.Threat t : th) { n[ThreatMap.sub(t)] += t.count; if (t.incoming) incoming += t.count; }
         StringBuilder sig = new StringBuilder(zoomed ? "z" : "a");
         for (int x : n) sig.append(',').append(x);
-        sig.append(',').append(incoming).append(mapAt == 0 ? "l" : "");
+        sig.append(',').append(incoming).append(mapAt == 0 ? (mapErr != null ? "e" : "l") : "").append('s').append(staleMin());
         if (sig.toString().equals(legendSig)) return;   // без змін — не перебудовуємо (жест іде плавно)
         legendSig = sig.toString();
         legend.removeAllViews();
-        if (mapAt == 0) { addLegend(legendChip(MUTED, "Завантажую цілі…")); return; }
+        if (mapAt == 0) { addLegend(legendChip(MUTED, mapErr != null ? "Цілі зараз недоступні" : "Завантажую цілі…")); return; }
+        if (staleMin() > 0) addLegend(legendChip(MonitorService.YELLOW, "⚠ Застаріло: " + staleMin() + " хв"));
         if (zoomed) addLegend(scopeChip());
         for (int k : ThreatMap.SUB_ORDER)
             if (n[k] > 0) addLegend(legendChip(ThreatMap.SUB_COLOR[k], ThreatMap.SUB_TITLE[k] + ": " + n[k]));
         if (incoming > 0) addLegend(legendChip(PRIMARY, "летять сюди: " + incoming));
-        if (th.isEmpty()) addLegend(legendChip(GREEN, zoomed ? "Поруч цілей немає" : "Цілей на карті немає"));
+        if (th.isEmpty() && staleMin() == 0) addLegend(legendChip(GREEN, zoomed ? "Поруч цілей немає" : "Цілей на карті немає"));
     }
 
     /** Позначка «лише ця ділянка» — для певності, що підсумок не по всій країні. */
@@ -1351,8 +1370,12 @@ public class MainActivity extends Activity implements SharedPreferences.OnShared
         String s;
         if (mapAt == 0) s = mapErr != null ? "Немає зв'язку з сервером: " + mapErr : "Завантажую цілі…";
         else {
-            s = "Оновлено о " + new SimpleDateFormat("HH:mm:ss", Locale.getDefault()).format(new Date(mapAt)) + " · кожні 15 с";
-            if (mapErr != null) s += " · остання спроба: " + mapErr;
+            String t = new SimpleDateFormat("HH:mm:ss", Locale.getDefault()).format(new Date(mapAt));
+            if (staleMin() > 0) s = "⚠ Цілі станом на " + t + " · " + (mapErr != null ? "немає зв'язку" : "NEPTUN не відповідає");
+            else {
+                s = "Оновлено о " + t + " · кожні 15 с";
+                if (mapErr != null) s += " · остання спроба: " + mapErr;
+            }
         }
         mapSummary.setText(s);
     }

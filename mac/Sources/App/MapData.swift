@@ -146,7 +146,12 @@ final class MapModel: ObservableObject {
     @Published var geo: MapGeo?
     @Published var cities: [MapCity] = []
     @Published var threats: [Threat] = []
+    /** Коли насправді взято цілі, що на карті; stale — сервер віддав стару копію (NEPTUN не відповідає). */
     @Published var updated: Date?
+    @Published var stale = false
+    /** Скільки хвилин цілі застарілі; 0 — свіжі. */
+    var staleMin: Int { updated.map { ThreatAge.staleMin(Int($0.timeIntervalSince1970 * 1000), stale, error != nil, nowMs()) } ?? 0 }
+    private var wasStale = false
     @Published var error: String?
     /** Видима ділянка карти (у проєкції) — nil, якщо видно всю країну. */
     @Published var focus: CGRect?
@@ -190,10 +195,19 @@ final class MapModel: ObservableObject {
                 self.loading = false
                 switch res {
                 case .success(let d):
-                    self.threats = Threat.parse(String(data: d, encoding: .utf8).flatMap(jsonObject))
-                    self.updated = Date(); self.error = nil
-                case .failure(let e): self.error = "\(e)"
+                    let j = String(data: d, encoding: .utf8).flatMap(jsonObject) ?? [:]
+                    self.stale = (j["stale"] as? NSNumber)?.boolValue ?? false
+                    self.updated = Date(timeIntervalSince1970: Double(ThreatAge.dataAt(j, nowMs())) / 1000)
+                    self.error = nil
+                    self.threats = Threat.parse(j)
+                case .failure(let e):
+                    self.error = "\(e)"
+                    if let u = self.updated, ThreatAge.drop(Int(u.timeIntervalSince1970 * 1000), nowMs()) {   // давні цілі вже деінде
+                        self.updated = nil; self.stale = false; self.threats = []
+                    }
                 }
+                let s = self.staleMin > 0
+                if s != self.wasStale { self.wasStale = s; L(s ? "MAP цілі застарілі: \(self.staleMin) хв" : "MAP цілі свіжі") }
             }
         }
     }

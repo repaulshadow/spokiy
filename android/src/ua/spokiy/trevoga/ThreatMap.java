@@ -322,6 +322,10 @@ public class ThreatMap extends View {
         return out;
     }
 
+    private boolean stale;
+    /** Цілі застарілі — малюємо їх напівпрозорими. */
+    void setStale(boolean v) { if (v != stale) { stale = v; invalidate(); } }
+
     void setThreats(List<Threat> list) {
         threats = list;
         if (selected != null) {
@@ -539,6 +543,7 @@ public class ThreatMap extends View {
 
         // цілі — у пікселях екрана (розмір значків не залежить від масштабу)
         float pxPerKm = s / 111f;
+        if (stale) c.saveLayerAlpha(0, 0, getWidth(), getHeight(), 120, Canvas.ALL_SAVE_FLAG);
         if (selected != null) drawRoute(c, selected);   // маршрут — лише для вибраної цілі, щоб не захаращувати карту
         for (Threat t : threats) {
             float[] p = screen(t.lat, t.lon);
@@ -560,6 +565,7 @@ public class ThreatMap extends View {
             }
             drawIcon(c, t, x, y, col, t == selected);
         }
+        if (stale) c.restore();
     }
 
     /** Мінімальне населення для підпису за масштабом (обласні центри — завжди). */

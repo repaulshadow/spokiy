@@ -79,6 +79,8 @@ if b:
         adb("shell", "input", "tap", str(ox), str(oy)); time.sleep(0.12); adb("shell", "input", "tap", str(ox), str(oy)); time.sleep(1.5)
     shot("05c_map_zoom")
     adb("shell", "input", "tap", str(ox + int(0.1666 * W_)), str(oy - int(0.0559 * W_))); time.sleep(1.5); shot("05d_map_threat")
+adb("shell", "input", "tap", "5", str(size()[1] // 2))
+W.threats_stale = 240; log_has(r"MAP цілі застарілі", 40); shot("05e_map_stale"); W.threats_stale = None
 adb("shell", "cmd", "statusbar", "expand-notifications"); shot("06_shade_alert")
 adb("shell", "cmd", "statusbar", "collapse")
 adb("shell", "cmd", "uimode", "night", "yes"); time.sleep(3); shot("07_home_alert_dark")
