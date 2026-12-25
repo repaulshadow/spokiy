@@ -82,6 +82,8 @@ public class ThreatMap extends View {
     private final Map<String, String> oblastLevel = new HashMap<String, String>();   // назва → рівень (red/yellow/…)
     private final Map<String, String> raionLevel = new HashMap<String, String>();    // «область|район» → рівень
     private String myRegion = "";
+    private String fittedRegion = null;   // для якої області вже наблизили карту
+    private boolean userMoved;           // людина сама змінила масштаб/зсув — не перебиваємо
     private int myRaion = 0;
     private Threat selected;
     private Cities cities;
@@ -128,14 +130,16 @@ public class ThreatMap extends View {
         cityHalo.setStrokeJoin(Paint.Join.ROUND);
         setColors(0xFFFCEAE7, 0xFF857371, 0xFF231918, 0xFFB3261E, 0xFFF6F2F1);
         scaler = new ScaleGestureDetector(c, new ScaleGestureDetector.SimpleOnScaleGestureListener() {
-            @Override public boolean onScale(ScaleGestureDetector d) { zoomAt(d.getScaleFactor(), d.getFocusX(), d.getFocusY()); return true; }
+            @Override public boolean onScale(ScaleGestureDetector d) { userMoved = true; zoomAt(d.getScaleFactor(), d.getFocusX(), d.getFocusY()); return true; }
         });
         gestures = new GestureDetector(c, new GestureDetector.SimpleOnGestureListener() {
             @Override public boolean onDown(MotionEvent e) { return true; }
             @Override public boolean onScroll(MotionEvent a, MotionEvent b, float dx, float dy) {
+                userMoved = true;
                 panX -= dx; panY -= dy; clamp(); invalidate(); viewChanged(); return true;
             }
             @Override public boolean onDoubleTap(MotionEvent e) {
+                userMoved = true;
                 if (zoom > 6f) { zoom = 1f; panX = 0; panY = 0; invalidate(); viewChanged(); } else zoomAt(2.2f, e.getX(), e.getY());
                 return true;
             }
@@ -207,6 +211,7 @@ public class ThreatMap extends View {
         oblastPaths.clear(); raionPaths.clear(); oblastAreas.clear(); raionAreas.clear();
         for (GeoLookup.Area a : g.oblasts) { oblastPaths.add(path(a)); oblastAreas.add(a); }
         for (GeoLookup.Area a : g.raions) { raionPaths.add(path(a)); raionAreas.add(a); }
+        fitRegion();
         invalidate();
     }
 
@@ -242,7 +247,39 @@ public class ThreatMap extends View {
         return p;
     }
 
-    void setPlace(String region, int raion) { myRegion = region == null ? "" : region; myRaion = raion; invalidate(); }
+    void setPlace(String region, int raion) { myRegion = region == null ? "" : region; myRaion = raion; fitRegion(); invalidate(); }
+
+    /**
+     * Наблизити карту до своєї області (уся область — для масштабу, навіть коли вибрано район): уся Україна
+     * — забагато інформації. Лише на відкритті й коли змінилася область (переїзд); якщо людина вже сама
+     * рухала карту — не перебиваємо (окрім зміни області). Київ — разом із Київською областю.
+     */
+    private void fitRegion() {
+        if (getWidth() == 0 || oblastAreas.isEmpty() || myRegion.isEmpty()) return;
+        if (myRegion.equals(fittedRegion)) return;
+        String want = "м. Київ".equals(myRegion) ? "Київська область" : myRegion;
+        RectF r = null;
+        for (GeoLookup.Area a : oblastAreas) {
+            if (!a.name.equals(want) && !a.name.equals(myRegion)) continue;
+            // рамка в координатах карти: x = довгота·KX, y = −широта (bbox — ×1e4 градуса)
+            RectF b = new RectF((float) (a.bbox[0] / 1e4 * KX), (float) (-a.bbox[3] / 1e4), (float) (a.bbox[2] / 1e4 * KX), (float) (-a.bbox[1] / 1e4));
+            if (r == null) r = b; else r.union(b);
+        }
+        if (r == null) return;
+        boolean regionChanged = fittedRegion != null;
+        fittedRegion = myRegion;
+        if (userMoved && !regionChanged) return;
+        userMoved = false;
+        base.mapRect(r);
+        float w = getWidth(), h = getHeight();
+        float z = Math.min(w / r.width(), h / r.height()) * 0.86f;   // невеликий запас навколо області
+        zoom = Math.max(1f, Math.min(14f, z));
+        panX = w / 2f - r.centerX() * zoom;
+        panY = h / 2f - r.centerY() * zoom;
+        clamp();
+        invalidate();
+        viewChanged();
+    }
 
     /** Тривоги з /status сервера: спершу офіційні (UkraineAlarm), інакше NEPTUN. */
     void setAlerts(JSONObject status) {
@@ -284,6 +321,10 @@ public class ThreatMap extends View {
         }
         return out;
     }
+
+    private boolean stale;
+    /** Цілі застарілі — малюємо їх напівпрозорими. */
+    void setStale(boolean v) { if (v != stale) { stale = v; invalidate(); } }
 
     void setThreats(List<Threat> list) {
         threats = list;
@@ -386,6 +427,7 @@ public class ThreatMap extends View {
     protected void onSizeChanged(int w, int h, int ow, int oh) {
         RectF src = new RectF(MINX, MINY, MAXX, MAXY), dst = new RectF(6 * density, 6 * density, w - 6 * density, h - 6 * density);
         base.setRectToRect(src, dst, Matrix.ScaleToFit.CENTER);
+        if (ow == 0 || oh == 0) fitRegion();
         clamp();
     }
 
@@ -501,6 +543,7 @@ public class ThreatMap extends View {
 
         // цілі — у пікселях екрана (розмір значків не залежить від масштабу)
         float pxPerKm = s / 111f;
+        if (stale) c.saveLayerAlpha(0, 0, getWidth(), getHeight(), 120, Canvas.ALL_SAVE_FLAG);
         if (selected != null) drawRoute(c, selected);   // маршрут — лише для вибраної цілі, щоб не захаращувати карту
         for (Threat t : threats) {
             float[] p = screen(t.lat, t.lon);
@@ -522,6 +565,7 @@ public class ThreatMap extends View {
             }
             drawIcon(c, t, x, y, col, t == selected);
         }
+        if (stale) c.restore();
     }
 
     /** Мінімальне населення для підпису за масштабом (обласні центри — завжди). */

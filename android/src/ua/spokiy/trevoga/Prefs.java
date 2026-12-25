@@ -20,6 +20,9 @@ final class Prefs {
     // автовизначення району за геопозицією
     static final String AUTO_PLACE = "auto_place", AUTO_REGION = "auto_region", AUTO_RAION = "auto_raion",
             AUTO_INFO = "auto_info", AUTO_FIX = "auto_fix";
+    // версія для Google Play: окремий перемикач (старе значення з версії із сайту не діє), стан фільтра між запусками,
+    // позначка «район змінено автоматично» (щоб порівняти тривогу в новому районі зі старим)
+    static final String AUTO_PLACE_PLAY = "auto_place_play", AUTO_FILTER = "auto_filter", MOVED_AUTO = "moved_auto";
     static final String MAP_VIEW = "map_view";
     /** Прапорці PendingIntent: з Android 12 обов'язково вказувати незмінність. */
     static final int PI = android.app.PendingIntent.FLAG_UPDATE_CURRENT | (android.os.Build.VERSION.SDK_INT >= 23 ? android.app.PendingIntent.FLAG_IMMUTABLE : 0);   // головний екран: простий вигляд або з картою цілей
@@ -35,10 +38,9 @@ final class Prefs {
         return autoOn(c) && get(c).getString(AUTO_REGION, null) != null;
     }
 
-    /** Автовизначення ввімкнене. У версії з Google Play його немає (і перемикача теж) — навіть якщо лишилось
-     *  ввімкненим від версії з сайту, діє місце, обране вручну, і його можна змінити. */
+    /** Автовизначення ввімкнене. У версії з Google Play — свій перемикач: значення, що лишилось від версії з сайту, не діє. */
     static boolean autoOn(Context c) {
-        return !Flavor.PLAY && get(c).getBoolean(AUTO_PLACE, false);
+        return get(c).getBoolean(Flavor.PLAY ? AUTO_PLACE_PLAY : AUTO_PLACE, false);
     }
 
     static String region(Context c) {

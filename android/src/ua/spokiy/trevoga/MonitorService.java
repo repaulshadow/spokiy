@@ -33,6 +33,7 @@ public class MonitorService extends Service {
     static final int INTERVAL_MS = 10000;
     private int intervalMs = INTERVAL_MS;   // сервер може змінити частоту
     static final int NOTIF_STATUS = 1, NOTIF_ALERT = 2;
+    static final long CLEAR_TTL_MS = 60 * 60000L;   // сповіщення про відбій зникає через годину
     static final String ACTION_CHECK = "ua.spokiy.trevoga.CHECK";
     static final String ACTION_STOP_SOUND = "ua.spokiy.trevoga.STOP_SOUND";
 
@@ -62,6 +63,18 @@ public class MonitorService extends Service {
         Intent i = new Intent(c, MonitorService.class);
         if (Build.VERSION.SDK_INT >= 26) c.startForegroundService(i);   // з фону (після перезавантаження) — лише так
         else c.startService(i);
+    }
+
+    /** Ресурс із res/raw як текст UTF-8. */
+    static String readRaw(Context c, int id) throws java.io.IOException {
+        java.io.InputStream in = c.getResources().openRawResource(id);
+        try {
+            java.io.ByteArrayOutputStream bo = new java.io.ByteArrayOutputStream();
+            byte[] buf = new byte[65536];
+            int n;
+            while ((n = in.read(buf)) > 0) bo.write(buf, 0, n);
+            return new String(bo.toByteArray(), "UTF-8");
+        } finally { in.close(); }
     }
 
     private Notification lastNotif;
@@ -452,6 +465,8 @@ public class MonitorService extends Service {
         } else {
             vibrate(ctx, color);
         }
+        // відбій за годину вже неактуальний — прибираємо сам (тривогу лишаємо, доки її не замінить відбій)
+        if (color == GREEN && Build.VERSION.SDK_INT >= 26) b.setTimeoutAfter(CLEAR_TTL_MS);
         ((NotificationManager) ctx.getSystemService(NOTIFICATION_SERVICE)).notify(NOTIF_ALERT, b.build());
     }
 

@@ -9,6 +9,8 @@ import java.util.Map;
 
 /** Push від нашого сервера: зміна тривог в області. Дані — зріз UkraineAlarm по області або «poke» (запитати сервер). */
 public class PushService extends FirebaseMessagingService {
+    private static final String LAST_TS = "push_last_ts";
+
     @Override
     public void onMessageReceived(RemoteMessage msg) {
         try {
@@ -18,6 +20,12 @@ public class PushService extends FirebaseMessagingService {
             if (!AlertSource.norm(o).equals(AlertSource.norm(Prefs.region(this)))) {   // стара підписка — виправити
                 PlayPush.sync(this);
                 return;
+            }
+            // повідомлення можуть прийти не в тому порядку: старіше за вже застосоване (тієї ж області) — пропускаємо
+            String ts = d.get("ts"), mark = AlertSource.norm(o) + "|", last = Prefs.get(this).getString(LAST_TS, "");
+            if (ts != null && ts.length() == 24) {
+                if (last.startsWith(mark) && ts.compareTo(last.substring(mark.length())) < 0) { MonitorService.L("PUSH пропущено старе ts=" + ts); return; }
+                Prefs.get(this).edit().putString(LAST_TS, mark + ts).apply();
             }
             MonitorService.L("PUSH " + o + (d.containsKey("poke") ? " (poke)" : "") + " ts=" + d.get("ts"));
             String body = d.get("d");

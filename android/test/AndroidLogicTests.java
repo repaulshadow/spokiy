@@ -66,6 +66,21 @@ public class AndroidLogicTests {
         return AlertSource.fromRoot(r.build(), OD, raion == null ? 0 : uid(raion), partial);
     }
 
+    /** Позначка «застаріло» на карті: копія від сервера (NEPTUN не відповідає) і втрата зв'язку. */
+    static void testThreatAge() throws Exception {
+        long now = 1_800_000_000_000L;
+        eq(now, ThreatAge.dataAt(new org.json.JSONObject("{\"at\":\"2020-01-01T00:00:00Z\"}"), now), "цілі: без позначки — щойно");
+        eq(now - 240000, ThreatAge.dataAt(new org.json.JSONObject("{\"stale\":true,\"age_s\":240}"), now), "цілі: вік від сервера");
+        eq(AlertSource.parseIso("2027-01-15T07:55:00Z"), ThreatAge.dataAt(new org.json.JSONObject("{\"stale\":true,\"at\":\"2027-01-15T07:55:00.123Z\"}"), now), "цілі: старий сервер — час NEPTUN");
+        eq(now, ThreatAge.dataAt(new org.json.JSONObject("{\"stale\":true,\"at\":\"2030-01-01T00:00:00Z\"}"), now), "цілі: час із майбутнього (годинник телефону) — щойно");
+        eq(0, ThreatAge.staleMin(now, false, false, now), "цілі свіжі");
+        eq(1, ThreatAge.staleMin(now, true, false, now), "копія — щонайменше 1 хв");
+        eq(4, ThreatAge.staleMin(now - 290000, true, false, now), "копія — 4 хв");
+        eq(0, ThreatAge.staleMin(now - 30000, false, true, now), "зв'язок зник щойно — ще не застаріло");
+        eq(3, ThreatAge.staleMin(now - 200000, false, true, now), "без зв'язку 3 хв — застаріло");
+        check(!ThreatAge.drop(now - 590000, now) && ThreatAge.drop(now - 610000, now), "старші за 10 хв — не показуємо");
+    }
+
     public static void main(String[] a) throws Exception {
         long t0 = System.currentTimeMillis();
         String T0 = iso(t0 - 600000);
@@ -79,6 +94,7 @@ public class AndroidLogicTests {
         testEngine(t0);
         testDecide();
         testStreamParsing();
+        testThreatAge();
         System.out.println("Пройдено: " + passed + ", помилок: " + failed);
         System.exit(failed == 0 ? 0 : 1);
     }

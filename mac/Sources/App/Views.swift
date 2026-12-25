@@ -117,14 +117,15 @@ struct ContentView: View {
                     let rel = map.relevant()
                     let counts = Dictionary(grouping: rel, by: { $0.threat.sub }).mapValues { $0.reduce(0) { $0 + $1.threat.count } }
                     let incoming = rel.filter { $0.incoming }.reduce(0) { $0 + $1.threat.count }
-                    if map.updated == nil { chip(Palette.gray, "Завантажую цілі…") }
+                    if map.updated == nil { chip(Palette.gray, map.error != nil ? "Цілі зараз недоступні" : "Завантажую цілі…") }
                     else {
+                        if map.staleMin > 0 { chip(Palette.yellow, "⚠ Застаріло: \(map.staleMin) хв") }
                         if map.focus != nil {
                             Text("Ця ділянка").font(.system(size: 11, weight: .semibold))
                                 .padding(.horizontal, 9).padding(.vertical, 4)
                                 .background(RoundedRectangle(cornerRadius: 8).fill(Color.accentColor.opacity(0.18)))
                         }
-                        if counts.isEmpty { chip(Palette.green, map.focus != nil ? "Поруч цілей немає" : "Цілей на карті немає") }
+                        if counts.isEmpty && map.staleMin == 0 { chip(Palette.green, map.focus != nil ? "Поруч цілей немає" : "Цілей на карті немає") }
                     }
                     ForEach(Sub.order, id: \.rawValue) { k in
                         if let n = counts[k] { chip(Color(rgb: k.rgb), "\(k.title): \(n)") }
@@ -163,6 +164,7 @@ struct ContentView: View {
     private var mapStatus: String {
         guard let u = map.updated else { return map.error.map { "Немає зв'язку з сервером: \($0)" } ?? " " }
         let f = DateFormatter(); f.dateFormat = "HH:mm:ss"
+        if map.staleMin > 0 { return "⚠ Цілі станом на \(f.string(from: u)) · " + (map.error != nil ? "немає зв'язку" : "NEPTUN не відповідає") }
         return "Цілі оновлено о \(f.string(from: u)) · кожні 15 с" + (map.error.map { " · остання спроба: \($0)" } ?? "")
     }
 
@@ -224,7 +226,7 @@ struct SettingsView: View {
                         }
                         Button("Тест відбою") {
                             if !s.quiet { Sounds.shared.clear() }
-                            Notifier.shared.post("Відбій тривоги (тест)", s.place)
+                            Notifier.shared.post("Відбій тривоги (тест)", s.place, clear: true)
                         }
                         Button("Тиша") { Sounds.shared.stop() }
                     }

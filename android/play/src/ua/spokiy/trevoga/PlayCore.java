@@ -38,9 +38,17 @@ final class PlayCore {
         int raion = Prefs.raion(ctx);
         boolean partial = p.getBoolean(Prefs.PARTIAL, false);
         String place = region + "|" + raion + "|" + partial;
-        boolean first = !place.equals(p.getString(PLACE, null)) || !p.contains(Prefs.KNOWN_STATE);
+        boolean placeChanged = !place.equals(p.getString(PLACE, null));
+        // район змінило автовизначення (переїзд): порівнюємо з попереднім районом — заїхали в тривогу → тривога,
+        // виїхали з тривоги → тихе «ви в районі без тривоги» (це не відбій)
+        boolean moved = p.getBoolean(Prefs.MOVED_AUTO, false) && p.getString(PLACE, null) != null && p.contains(Prefs.KNOWN_STATE);
+        if (placeChanged && moved) {
+            p.edit().putString(PLACE, place).remove(Prefs.SINCE).remove(Prefs.CLEARED_AT).apply();
+        } else if (placeChanged) moved = false;
+        boolean first = !moved && (placeChanged || !p.contains(Prefs.KNOWN_STATE));
+        if (placeChanged) MonitorService.L("CORE місце " + place + (moved ? " (переїзд, було " + p.getInt(Prefs.KNOWN_STATE, -1) + ")" : " (нове)"));
         if (first) p.edit().putString(PLACE, place).remove(Prefs.THREATS).remove(Prefs.SINCE).remove(Prefs.CLEARED_AT)
-                .remove(Prefs.KNOWN_STATE).remove(Prefs.KNOWN_THREATS).remove(Prefs.KNOWN_LEVEL).apply();
+                .remove(Prefs.KNOWN_STATE).remove(Prefs.KNOWN_THREATS).remove(Prefs.KNOWN_LEVEL).remove(Prefs.MOVED_AUTO).apply();
         long now = System.currentTimeMillis();
         String time = new SimpleDateFormat("HH:mm:ss", Locale.getDefault()).format(new Date());
 
@@ -85,9 +93,16 @@ final class PlayCore {
         if (r.state == AlertSource.UNKNOWN) return;
         p.edit().putInt(Prefs.KNOWN_STATE, r.state).putString(Prefs.KNOWN_THREATS, th).putString(Prefs.KNOWN_LEVEL, r.level).apply();
         if (first) return;   // перше визначення — без звуку
+        boolean wasMoved = p.getBoolean(Prefs.MOVED_AUTO, false);
+        if (wasMoved) p.edit().remove(Prefs.MOVED_AUTO).apply();
 
         Engine.Action act = Engine.decide(old, oldThreats, oldLevel, r);
         if (act.kind == Engine.NONE) return;
+        if (wasMoved && act.kind == Engine.CLEAR) {
+            MonitorService.L("SOUND none (виїхали з району тривоги)");
+            MonitorService.showSeparate(ctx, "Ви в районі без тривоги", Prefs.place(ctx), MonitorService.GREEN, true);
+            return;
+        }
         boolean notifyOnly = p.getBoolean(Prefs.NOTIFY_ONLY, false);
         // звук — лише з push або коли програма на екрані (інакше Android не дозволить службу); тоді — вібрація й сповіщення
         boolean canSound = !notifyOnly && (fromPush || MainActivity.visible);

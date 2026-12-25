@@ -21,6 +21,8 @@ struct MapView: View {
     @State private var pinch: CGFloat = 1
     @State private var drag: CGSize = .zero
     @State private var selected: String?
+    @State private var fitted: String?      // для якої області вже наблизили карту
+    @State private var userMoved = false    // людина сама рухала карту — не перебиваємо (окрім зміни області)
 
     static let minX = 22.0 * MapGeo.kx, maxX = 40.3 * MapGeo.kx, minY = -52.45, maxY = -44.3
 
@@ -83,15 +85,16 @@ struct MapView: View {
                 Canvas { ctx, size in draw(&ctx, size) }
                     .gesture(dragGesture(geo.size))
                     .simultaneousGesture(MagnificationGesture()
-                        .onChanged { v in pinch = max(1 / zoom, min(14 / zoom, v)) }
+                        .onChanged { v in userMoved = true; pinch = max(1 / zoom, min(14 / zoom, v)) }
                         .onEnded { _ in commitPinch(geo.size) })
                 VStack {
                     HStack {
                         Spacer()
                         VStack(spacing: 6) {
-                            mapButton("plus") { zoomBy(1.6, geo.size) }
-                            mapButton("minus") { zoomBy(1 / 1.6, geo.size) }
-                            mapButton("arrow.counterclockwise") { zoom = 1; pan = .zero; publish(geo.size) }
+                            mapButton("plus") { userMoved = true; zoomBy(1.6, geo.size) }
+                            mapButton("minus") { userMoved = true; zoomBy(1 / 1.6, geo.size) }
+                            mapButton("scope") { fitted = nil; userMoved = false; fitRegion(geo.size) }.help("Своя область")
+                            mapButton("arrow.counterclockwise") { userMoved = true; zoom = 1; pan = .zero; publish(geo.size) }.help("Уся Україна")
                         }
                     }
                     Spacer()
@@ -100,6 +103,10 @@ struct MapView: View {
                     ThreatInfo(t: t).padding(8).onTapGesture { selected = nil }
                 }
             }
+            .onAppear { fitRegion(geo.size) }
+            .onChange(of: settings.region) { _ in fitRegion(geo.size) }
+            .onChange(of: model.geo != nil) { _ in fitRegion(geo.size) }
+            .onChange(of: geo.size) { s in if fitted == nil { fitRegion(s) } }
         }
         .aspectRatio(1.39, contentMode: .fit)
         .background(sea)
@@ -111,6 +118,35 @@ struct MapView: View {
             .buttonStyle(.plain)
             .background(Circle().fill(Color(nsColor: .windowBackgroundColor).opacity(0.92)))
             .overlay(Circle().stroke(border.opacity(0.5)))
+    }
+
+    /**
+     * Наблизити до своєї області (уся область — для масштабу, навіть коли вибрано район): уся Україна — забагато
+     * інформації. На відкритті й коли змінилась область; якщо людина вже рухала карту — лише при зміні області.
+     * Київ — разом із Київською областю.
+     */
+    private func fitRegion(_ size: CGSize) {
+        guard let g = model.geo, size.width > 0, size.height > 0, !settings.region.isEmpty, settings.region != fitted else { return }
+        let want = settings.region == "м. Київ" ? "Київська область" : settings.region
+        var r: CGRect?
+        for a in g.oblasts where a.name == want || a.name == settings.region {
+            let b = a.path.boundingBoxOfPath
+            r = r.map { $0.union(b) } ?? b
+        }
+        guard let rect = r else { return }
+        let changed = fitted != nil
+        fitted = settings.region
+        if userMoved && !changed { return }
+        userMoved = false
+        let w = MapView.maxX - MapView.minX, h = MapView.maxY - MapView.minY
+        let s = min((size.width - 12) / w, (size.height - 12) / h)
+        let ox = (size.width - w * s) / 2, oy = (size.height - h * s) / 2
+        let sx = (rect.midX - MapView.minX) * s + ox, sy = (rect.midY - MapView.minY) * s + oy
+        let z = max(1, min(14, min(size.width / (rect.width * s), size.height / (rect.height * s)) * 0.86))
+        zoom = z
+        pan = CGSize(width: size.width / 2 - sx * z, height: size.height / 2 - sy * z)
+        clamp(size)
+        publish(size)
     }
 
     private func zoomBy(_ f: CGFloat, _ size: CGSize) {
@@ -150,7 +186,7 @@ struct MapView: View {
             .onChanged { v in if hypot(v.translation.width, v.translation.height) > 4 { drag = v.translation } }
             .onEnded { v in
                 if hypot(v.translation.width, v.translation.height) <= 4 { tap(v.location, size) }
-                else { pan.width += v.translation.width; pan.height += v.translation.height; clamp(size) }
+                else { userMoved = true; pan.width += v.translation.width; pan.height += v.translation.height; clamp(size) }
                 drag = .zero
                 publish(size)
             }
@@ -203,7 +239,8 @@ struct MapView: View {
             ctx.fill(Path(ellipseIn: CGRect(x: p.x - 5, y: p.y - 5, width: 10, height: 10)), with: .color(Color(rgb: 0x1A73E8)))
         }
 
-        // цілі
+        // цілі (застарілі — напівпрозорі)
+        if model.staleMin > 0 { ctx.opacity = 0.47 }
         let pxPerKm = x.s * x.z / 111
         // маршрут — лише для вибраної цілі: пройдений шлях і прогноз за курсом (пунктир)
         if let t = model.threats.first(where: { $0.id == selected }) {

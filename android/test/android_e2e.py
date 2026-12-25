@@ -175,6 +175,10 @@ def main():
     time.sleep(3)
     fatal = [msg for t, tag, msg in LOG[m:] if tag == "AndroidRuntime"]
     step("Вигляд «Карта»: наближення й дотики без аварій", not fatal and adb("shell", "pidof", PKG).strip() != "", fatal[0][:200] if fatal else "")
+    m = mark(); W.threats_stale = 240
+    expect("Карта: NEPTUN не відповідає — позначка «застаріло»", r"MAP цілі застарілі: 4 хв", 40, m)
+    m = mark(); W.threats_stale = None
+    expect("Карта: NEPTUN відновився — цілі свіжі", r"MAP цілі свіжі", 40, m)
     adb("shell", "am", "start", "-n", PKG + "/.MainActivity", "--ez", "map", "false"); time.sleep(2)
     crashes = [msg for t, tag, msg in LOG if tag == "AndroidRuntime" and ("FATAL" in msg or PKG in msg)]
     step("Без аварій програми", not crashes, crashes[0][:200] if crashes else "")

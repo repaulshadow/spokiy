@@ -38,6 +38,7 @@ class World:
         self.gen = 0
         self.requests = {}
         self.reports = []      # звіти програми (POST /report)
+        self.threats_stale = None   # вік копії цілей, с (сервер не дочекався NEPTUN); None — свіжі
         self.threats = [       # цілі на карті (як /threats сервера)
             {"id": "t1", "t": "uav", "n": "БпЛА", "la": 46.62, "lo": 31.35, "h": 260, "u": 4, "q": "approx", "c": "medium", "k": 3, "p": "Очаків", "r": "Миколаївська область",
              "tr": [46.70, 31.95, 46.67, 31.70, 46.64, 31.50]},
@@ -129,7 +130,10 @@ class H(BaseHTTPRequestHandler):
             return
         if path == "/status": return self.send(200, json.dumps(status()).encode())
         if path == "/threats":
-            with W.lock: return self.send(200, json.dumps({"ok": True, "at": NOW, "items": W.threats}).encode())
+            with W.lock:
+                o = {"ok": True, "at": NOW, "items": W.threats}
+                if W.threats_stale is not None: o.update(stale=True, age_s=W.threats_stale, error="тайм-аут 6 с")
+                return self.send(200, json.dumps(o).encode())
         if path == "/api/v1/alerts": return self.send(200, json.dumps(neptun_rest()).encode())
         if path == "/version.json":
             if not W.version: return self.send(404, b"{}")

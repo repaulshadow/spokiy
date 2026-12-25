@@ -184,7 +184,7 @@ final class AlertSource {
         return Character.toUpperCase(str.charAt(uid));
     }
 
-    private static long parseIso(String s) {
+    static long parseIso(String s) {
         try {
             String x = s.replace("Z", "");
             int dot = x.indexOf('.');

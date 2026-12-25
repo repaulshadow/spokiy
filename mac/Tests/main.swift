@@ -170,5 +170,16 @@ eq("wss://x.workers.dev/stream", StreamParse.streamUrl("https://x.workers.dev/")
 eq(1_761_645_600_000, AlertSource.parseIso("2025-10-28T10:00:00.123Z"), "розбір ISO-часу")
 eq(1_761_645_600_000, AlertSource.parseIso("2025-10-28T10:00:00+00:00"), "розбір ISO-часу зі зсувом")
 
+// позначка «застаріло» на карті
+let nowT = 1_800_000_000_000
+eq(nowT, ThreatAge.dataAt(["at": "2020-01-01T00:00:00Z"], nowT), "цілі: без позначки — щойно")
+eq(nowT - 240_000, ThreatAge.dataAt(jsonObject("{\"stale\":true,\"age_s\":240}")!, nowT), "цілі: вік від сервера")
+eq(nowT, ThreatAge.dataAt(jsonObject("{\"stale\":true,\"at\":\"2030-01-01T00:00:00Z\"}")!, nowT), "цілі: час із майбутнього — щойно")
+eq(0, ThreatAge.staleMin(nowT, false, false, nowT), "цілі свіжі")
+eq(4, ThreatAge.staleMin(nowT - 290_000, true, false, nowT), "копія — 4 хв")
+eq(0, ThreatAge.staleMin(nowT - 30_000, false, true, nowT), "зв'язок зник щойно — ще не застаріло")
+eq(3, ThreatAge.staleMin(nowT - 200_000, false, true, nowT), "без зв'язку 3 хв — застаріло")
+check(!ThreatAge.drop(nowT - 590_000, nowT) && ThreatAge.drop(nowT - 610_000, nowT), "старші за 10 хв — не показуємо")
+
 print("Пройдено: \(passed), помилок: \(failed)")
 exit(failed == 0 ? 0 : 1)

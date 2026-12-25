@@ -75,6 +75,44 @@ def real_fcm(now):
     expect("Справжній push будить зупинену програму — швидкість", r"PUSH м\. Київ", 60, m, t, max_latency=20)
     expect("Справжній push: відбій зі звуком із фону", r"SOUND clear$", 10, m)
 
+ODESA = "Одеська область"
+def geo(spec):
+    adb("shell", "am start -n %s/.MainActivity --es geo '%s'" % (PKG, spec))
+    time.sleep(1); adb("shell", "input", "keyevent", "KEYCODE_HOME")
+
+def geo_steps():
+    """Автовизначення району (версія Play): фільтр РЕБ/підміни, зміна району у фоні, тривога в новому районі."""
+    adb("emu", "geo", "fix", "30.5234", "50.4501")   # емулятор «у Києві» (інакше остання точка — США)
+    time.sleep(32)   # після останнього push (захист від застарілої відповіді сервера)
+    m = mark(); adb("shell", "am start -n %s/.MainActivity --ez auto true" % PKG)
+    expect("Автовизначення: увімкнено (тест)", r"GEO тест: автовизначення увімкнено", 10, m)
+    m = mark(); geo("50.4501,30.5234,1500,0")
+    expect("Автовизначення: перше визначення — Київ", r"PLACE .*Київ.*перше визначення", 15, m)
+    expect_none("Перше визначення — без звуку", r"SOUND", 6, m)
+    change(lambda: W.ua_o.__setitem__(ODESA, "red"))
+    m = mark(); geo("46.4825,30.7233,1500,10")
+    expect("РЕБ: «стрибок» Київ → Одеса за 10 хв відкинуто", r"GEO відкинуто: неможливий стрибок", 15, m)
+    m = mark(); geo("46.4825,30.7233,1500,20,mock")
+    expect("Підміна (mock) відкинута", r"GEO відкинуто: підроблене", 15, m)
+    m = mark(); geo("52.2297,21.0122,1500,30")
+    expect("Точка поза Україною відкинута", r"GEO відкинуто: точка поза Україною", 15, m)
+    expect_none("Після відкинутих точок район не змінився", r"PLACE", 3, m)
+    # справжня поїздка (через 8 год) у фоні: Одеса під тривогою → тривога для нового району
+    m = mark(); geo("46.4825,30.7233,1500,480")
+    expect("Переїзд у фоні: новий район — Одеський", r"PLACE Одеський район", 15, m)
+    expect("Переїзд у район тривоги: тривога", r"SOUND alarm", 30, m)
+    time.sleep(1)
+    step("Переїзд: сповіщення про тривогу в новому районі", notif_has("Одеський район"))
+    # назад у Київ (без тривоги) — не «відбій», а тихе «ви в районі без тривоги»
+    m = mark(); geo("50.4501,30.5234,1500,960")
+    expect("Переїзд назад: Київ", r"PLACE .*Київ", 15, m)
+    expect("Виїхали з району тривоги — без звуку відбою", r"SOUND none \(виїхали з району тривоги\)", 30, m)
+    time.sleep(1)
+    step("Сповіщення «Ви в районі без тривоги»", notif_has("Ви в районі без тривоги"))
+    change(lambda: W.ua_o.clear())
+    m = mark(); adb("shell", "am start -n %s/.MainActivity --ez auto false" % PKG)
+    expect("Автовизначення вимкнено (тест)", r"GEO тест: автовизначення вимкнено", 10, m)
+
 def main():
     threading.Thread(target=ThreadingHTTPServer(("127.0.0.1", e2e.HTTP_PORT), e2e.H).serve_forever, daemon=True).start()
     adb("uninstall", PKG)
@@ -140,6 +178,7 @@ def main():
     expect("Жовтий → червоний", r"SOUND escalation", 10, m)
     m = mark(); push({"r": [], "o": [], "c": []})
     expect("Фінальний відбій", r"SOUND clear", 10, m)
+    geo_steps()
     real_fcm(now)
     time.sleep(3)
     crashes = [msg for t, msg in LOG if "AndroidRuntime" in msg and ("FATAL" in msg or PKG in msg)]

@@ -24,6 +24,8 @@ public class GeoTests {
         System.out.println("geo.json розібрано за " + (System.nanoTime() - t) / 1000000 + " мс");
         realMap(g);
         filter(g);
+        sparse(g);
+        coast(g);
         synthetic();
         System.out.println("Пройдено: " + passed + ", помилок: " + failed);
         System.exit(failed == 0 ? 0 : 1);
@@ -122,6 +124,57 @@ public class GeoTests {
         for (int k = 0; k < 30; k++) { t2 += M; d = f2.offer(fx(49.8397, 24.0297, 5, t2, true)); }
         check(!d.accepted, "стабільна підміна лише GPS (без мережі) 30 хв — не прийнята");
         eq(uid("Одеський район"), f2.current.raion, "підміна: район лишився Одеський");
+    }
+
+    /**
+     * Версія для Google Play: точки рідкі (у фоні — кілька разів на годину), лише мережа з приблизною точністю,
+     * а між точками процес зупиняється — стан фільтра зберігається й відновлюється щоразу.
+     */
+    static void sparse(GeoLookup g) {
+        long T = 1_800_000_000_000L, M = 60000;
+        String state = null;
+        // нічний поїзд Одеса → Київ: ~480 км за ~9 год, точка раз на 15 хв, ±2 км
+        double[] a = {46.4682, 30.7413}, b = {50.4401, 30.4887};
+        int n = 36;
+        GeoFilter.Decision d = null;
+        boolean kyiv = false, allOk = true;
+        for (int i = 0; i <= n; i++) {
+            GeoFilter f = new GeoFilter(g);
+            f.load(state);
+            double k = (double) i / n;
+            d = f.offer(fx(a[0] + (b[0] - a[0]) * k, a[1] + (b[1] - a[1]) * k, 2000, T + i * 15 * M, false));
+            if (!d.accepted && geoIn(g, a[0] + (b[0] - a[0]) * k, a[1] + (b[1] - a[1]) * k)) allOk = false;
+            state = f.save();
+            if (f.current != null && "м. Київ".equals(f.current.region)) kyiv = true;
+        }
+        check(allOk, "рідкі точки (поїзд, раз на 15 хв): усі точки в Україні прийнято");
+        check(kyiv, "рідкі точки: після поїздки — м. Київ");
+
+        // стан переживає «перезапуск»: кандидат біля межі підтверджується наступною точкою вже в новому процесі
+        GeoFilter f = new GeoFilter(g);
+        f.offer(fx(46.4825, 30.7233, 2000, T, false));
+        GeoFilter f2 = new GeoFilter(g);
+        f2.load(f.save());
+        check(f2.current != null && f2.current.key().equals(f.current.key()), "збереження: поточний район відновлено");
+        d = f2.offer(fx(50.4501, 30.5234, 2000, T + M, false));
+        check(!d.accepted && d.reason.contains("стрибок"), "збереження: після відновлення стрибок Одеса → Київ за хвилину відкинуто");
+        d = f2.offer(new GeoFilter.Fix(46.48, 30.72, 2000, T + 2 * M, false, true));
+        check(!d.accepted && d.reason.contains("mock"), "збереження: mock відкинуто й після відновлення");
+        GeoFilter f3 = new GeoFilter(g);
+        f3.load("{пошкоджено");
+        check(f3.current == null, "пошкоджений стан — ігнорується");
+    }
+
+    static boolean geoIn(GeoLookup g, double lat, double lon) { return g.find(lat, lon) != null; }
+
+    /** Узбережжя: точка між спрощеною межею району й області (порт Одеси) або трохи в морі — найближчий район. */
+    static void coast(GeoLookup g) {
+        GeoLookup.Place p = g.find(46.49, 30.75);
+        check(p != null && "Одеська область".equals(p.region) && p.raion != 0, "узбережжя Одеси (порт): Одеський район, а не вся область — " + (p == null ? null : p.title()));
+        p = g.find(46.50, 30.76);
+        check(p != null && p.raion != 0, "точка в морі за ~1–2 км від Одеси (приблизна геопозиція): Одеський район — " + (p == null ? null : p.title()));
+        check(p != null && p.borderM <= 0, "така точка — «на межі» (потрібні дві точки)");
+        check(g.find(46.0, 31.5) == null, "відкрите море — поза Україною");
     }
 
     /** Штучна карта: два райони-квадрати поруч, межа по довготі 30.0 — перевірка «дребезгу» на межі. */
